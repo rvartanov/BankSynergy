@@ -5,7 +5,7 @@
 - Nieuwe pagina Toegang: personen met een rol, hun passkeys en sessies, sleutels voor agents met rechten en een einddatum, en een logboek. Zie `docs/toegang.md`.
 - Apps koppelen met OAuth: de beheerder kiest de rechten in de browser.
 - Een sessie duurt hooguit 30 dagen en overleeft een herstart. Na 10 mislukte pogingen is inloggen 10 minuten dicht.
-- Let op: `eigen_toegang.py` heet nu `toegang.py`, en een passkey voeg je toe op `/passkey`. Wie de vorige versie zonder MVD gebruikte, maakt opnieuw een code met `python3 toegang.py passkey`.
+- Let op: `eigen_toegang.py` heet nu `toegang.py`, en een passkey voeg je toe op `/passkey`. Wie de vorige versie zonder MVD gebruikte, geeft het oude `toegang.json` een andere naam, maakt een code met `python3 toegang.py passkey` en maakt nieuwe sleutels voor de agents.
 - BankSynergy is een zelfstandige app: inloggen met een eigen passkey en een sleutel per agent (`toegang.py`), zonder MVD. Inloggen via MVD blijft een keuze: `docs/mvd.md`.
 - Handleiding van begin tot eind, met het aanmaken van een Enable Banking-applicatie.
 - MIT-licentie.

@@ -186,6 +186,7 @@ TEKST = {  # sleutel: (Nederlands, Engels)
     "log_leeg": ("Nog niets.", "Nothing yet."),
     "niet_gelukt": ("niet gelukt", "failed"),
     "log_ingelogd": ("ingelogd", "signed in"),
+    "log_geen_recht": ("wilde iets doen dat alleen een beheerder mag:", "tried something only an administrator may do:"),
     "log_uitgelogd": ("uitgelogd", "signed out"),
     "log_inloggen": ("inloggen", "sign-in"),
     "log_code": ("code voor een passkey", "passkey code"),

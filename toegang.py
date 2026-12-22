@@ -114,7 +114,7 @@ class Toegang:
         """De server en de opdrachtregel kunnen tegelijk schrijven; het slot houdt ze uit elkaar.
         Gaat er binnen het blok iets mis, dan verandert er niets."""
         os.makedirs(eb_sync.HOME, mode=0o700, exist_ok=True)
-        with open(self.pad + ".lock", "w") as slot:
+        with os.fdopen(os.open(self.pad + ".lock", os.O_WRONLY | os.O_CREAT, 0o600), "w") as slot:
             fcntl.flock(slot, fcntl.LOCK_EX)
             stand, nu = self.lees(), self.klok()
             for soort in ("codes", "sessies"):
@@ -132,7 +132,7 @@ class Toegang:
         with self.wijzig() as stand:
             wie = zoek(stand["personen"], persoon)
             stand["codes"] = {k: v for k, v in stand["codes"].items() if v["persoon"] != persoon}
-            stand["codes"][digest(schoon(code))] = {"persoon": persoon, "tot": self.klok() + CODE_SEC}
+            stand["codes"][digest(schoon(code))] = {"persoon": persoon, "door": door, "tot": self.klok() + CODE_SEC}
         self.noteer("code_gemaakt", door, wie["naam"])
         return code
 
@@ -156,16 +156,18 @@ class Toegang:
             nog_beheerd(stand)
             if rol != "beheerder":  # alleen een beheerder geeft agents toegang
                 stand["tokens"] = {k: v for k, v in stand["tokens"].items() if v["door"] != persoon}
+                codes_weg(stand, wie["naam"])
         self.noteer("rol_" + rol, door, wie["naam"])
 
     def persoon_weg(self, persoon, door):
-        """Neemt ook de passkeys, sessies en agents van deze persoon mee."""
+        """Neemt ook de passkeys, sessies, agents en uitgegeven codes van deze persoon mee."""
         with self.wijzig() as stand:
             wie = zoek(stand["personen"], persoon)
             del stand["personen"][persoon]
             nog_beheerd(stand)
             for soort, veld in (("codes", "persoon"), ("sessies", "persoon"), ("tokens", "door")):
                 stand[soort] = {k: v for k, v in stand[soort].items() if v[veld] != persoon}
+            codes_weg(stand, wie["naam"])
         self.noteer("persoon_weg", door, wie["naam"])
 
     def passkey_weg(self, persoon, passkey, door):
@@ -197,17 +199,17 @@ class Toegang:
         nu = int(self.klok())
         with self.wijzig() as stand:
             naam_vrij(stand, naam)
-            stand["tokens"][secrets.token_hex(8)] = {
+            stand["tokens"][secrets.token_hex(8)] = t = {
                 "naam": naam, "soort": "sleutel", "rechten": rechten, "door": door, "gemaakt": nu, "gebruikt": None,
                 "tot": nu + dagen * 86400 if dagen else None, "hash": digest(sleutel)}
-        self.noteer("token_gemaakt", door_naam, naam)
+        self.noteer("token_gemaakt", door_naam, met_rechten(t))
         return sleutel
 
     def token_rechten(self, token, rechten, door):
         with self.wijzig() as stand:
             t = zoek(stand["tokens"], token)
             t["rechten"] = goede_rechten(rechten)
-        self.noteer("token_rechten", door, t["naam"])
+        self.noteer("token_rechten", door, met_rechten(t))
 
     def token_weg(self, token, door):
         with self.wijzig() as stand:
@@ -282,6 +284,17 @@ def goede_rechten(rechten):
     if not goed:
         raise Melding("geweigerd")
     return goed
+
+
+def met_rechten(t):
+    """Voor het logboek: naam, rechten en einddatum van een sleutel of app."""
+    tot = f'; {dt.datetime.fromtimestamp(t["tot"]):%d-%m-%Y}' if t["tot"] else ""
+    return f'{t["naam"]} ({", ".join(t["rechten"])}{tot})'
+
+
+def codes_weg(stand, naam):
+    """Een code van iemand die geen beheerder meer is, geeft geen toegang meer."""
+    stand["codes"] = {k: v for k, v in stand["codes"].items() if v["door"] != naam}
 
 
 def naam_vrij(stand, naam):
@@ -397,6 +410,9 @@ def main(argv=None):
     except Melding as m:
         from teksten import TEKST
         raise SystemExit(TEKST[m.sleutel][0]) from None
+    except ValueError:
+        raise SystemExit("Dit bestand is beschadigd. Zet een reservekopie terug, of geef het een andere naam en begin "
+                         "opnieuw met: python3 toegang.py passkey") from None
 
 
 if __name__ == "__main__":

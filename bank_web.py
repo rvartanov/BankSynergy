@@ -443,10 +443,13 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time, toegang=None, prov
                         return naar_inloggen(f"{hier}?{urllib.parse.urlencode(vraag)}")
                     return naar_inloggen(hier if lees else "/toegang" if hier.startswith("/toegang") else "/", vers)
                 if beheer and sessie.rol != "beheerder":
+                    toegang.noteer("geen_recht", wie_is(sessie), request.url.path, False)
                     return pagina.fout(Melding("geen_recht"), 403)
                 try:
                     return functie(request, pagina, sessie, formulier)
                 except Melding as m:
+                    if m.sleutel == "geen_recht":
+                        toegang.noteer("geen_recht", wie_is(sessie), request.url.path, False)
                     return pagina.fout(m, 429 if m.sleutel == "te_vaak" else 400)
                 except Exception as fout:  # nooit bankgegevens in het log of op de foutpagina
                     log.error("scherm %s mislukt: %s", functie.__name__, type(fout).__name__)

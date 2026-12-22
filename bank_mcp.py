@@ -291,6 +291,9 @@ def maak_app(bank, hosts, bewijs, extra=(), provider=None, gezien=lambda naam: N
             raise ToolError(f"Deze agent mag geen {tool} lezen. De beheerder kan dat recht geven op de pagina Toegang.")
         try:
             gezien(naam)
+        except Exception as e:  # alleen voor de pagina Toegang; lezen gaat door
+            log.error("laatst gezien niet bewaard: %s", type(e).__name__)
+        try:
             return functie(*args)
         except Vraagfout as e:
             raise ToolError(str(e)) from None

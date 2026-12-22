@@ -81,7 +81,7 @@ Voor Debian 13. Nodig: een eigen adres met HTTPS dat alleen op je privénetwerk 
    systemctl daemon-reload && systemctl enable --now bank-mcp
    ```
 
-4. De proxy met HTTPS. De dienst luistert alleen op `127.0.0.1:8768`. Een voorbeeld voor Caddy staat in [`deploy/Caddyfile.voorbeeld`](../deploy/Caddyfile.voorbeeld). De proxy moet de oorspronkelijke Host-header doorgeven; Caddy doet dat vanzelf.
+4. De proxy met HTTPS. De dienst luistert alleen op `127.0.0.1:8768`. Een voorbeeld voor Caddy staat in [`deploy/Caddyfile.voorbeeld`](../deploy/Caddyfile.voorbeeld). De proxy moet de oorspronkelijke Host-header doorgeven; Caddy doet dat vanzelf. Laat de proxy ook zelf `X-Forwarded-For` zetten en die van de bezoeker weggooien; zonder eigen instelling doet Caddy dat. De rem op mislukte pogingen en het logboek gebruiken dat adres.
 
 5. Een code voor je passkey, als gebruiker van de dienst:
 

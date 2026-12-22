@@ -10,16 +10,18 @@ from mcp.server.auth.provider import (
     AccessToken, AuthorizationCode, AuthorizeError, RefreshToken, RegistrationError, TokenError)
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
-from toegang import RECHTEN, Geheugen, Melding, digest, goede_rechten, zoek
+from toegang import RECHTEN, Geheugen, Melding, digest, goede_rechten, met_rechten, zoek
 
 TOKEN_SEC = 3600            # een app-token
 VERVERS_SEC = 90 * 86400    # zo lang mag een app ongebruikt blijven
 CODE_SEC = 60
 AANVRAAG_SEC = 15 * 60
+MAX_OUD = 20                # zoveel vervangen vernieuwtokens per app onthouden
 HERHAAL_SEC = 60            # een app die geen antwoord kreeg, mag het zo lang nog eens proberen
 # offline_access: sommige apps vragen dit bij naam; elke app krijgt een token om te vernieuwen
 SCOPES = (*RECHTEN, "offline_access")
-APPS = ("claude.ai", "claude.com", "chatgpt.com")   # en je eigen computer; meer met BANK_APP_HOSTS
+# Vaste apps met het begin van hun terugkeerpad; daarnaast je eigen computer, en meer met BANK_APP_HOSTS.
+APPS = {"claude.ai": "/api/mcp/auth_callback", "claude.com": "/api/mcp/auth_callback", "chatgpt.com": "/connector"}
 
 
 class Client(OAuthClientInformationFull):
@@ -31,7 +33,7 @@ class Client(OAuthClientInformationFull):
 class Provider:
     def __init__(self, toegang, basis, klok=time.time):
         self.toegang, self.basis, self.resource, self.klok = toegang, basis, basis + "/mcp", klok
-        self.hosts = {*APPS, *os.environ.get("BANK_APP_HOSTS", "").lower().split()}
+        self.hosts = set(os.environ.get("BANK_APP_HOSTS", "").lower().split())
         # Een app komt pas op schijf als de beheerder ja zegt.
         self.clients, self.aanvragen, self.codes, self.gebruikt = (Geheugen(klok) for _ in range(4))
 
@@ -43,7 +45,9 @@ class Provider:
             return False
         if deel.scheme == "http":
             return deel.hostname in ("localhost", "127.0.0.1", "::1")
-        return deel.scheme == "https" and deel.hostname in self.hosts
+        if deel.scheme != "https":
+            return False
+        return deel.hostname in self.hosts or deel.netloc in APPS and deel.path.startswith(APPS[deel.netloc])
 
     async def register_client(self, client_info):
         adressen = [str(a) for a in client_info.redirect_uris or []]
@@ -128,25 +132,26 @@ class Provider:
                 while any(t["naam"].lower() == naam.lower() for t in stand["tokens"].values()):
                     nr += 1
                     naam = f"{client.client_name} {nr}"
-                stand["tokens"][tid] = {
+                stand["tokens"][tid] = t = {
                     "naam": naam, "soort": "app", "rechten": code.scopes, "door": begin["door"], "gemaakt": nu, "gebruikt": None,
                     "tot": nu + VERVERS_SEC, "toegang": [[digest(token), nu + TOKEN_SEC]], "ververs": digest(ververs),
-                    "vorige": None, "client": client.model_dump(mode="json", exclude_none=True)}
+                    "oud": [], "client": client.model_dump(mode="json", exclude_none=True)}
         except Melding:
             raise TokenError("invalid_grant", "authorization code does not exist") from None
         self.gebruikt.zet(code.code, tid, AANVRAAG_SEC)
-        self.toegang.noteer("app_gekoppeld", begin["wie"], naam)
+        self.toegang.noteer("app_gekoppeld", begin["wie"], met_rechten(t))
         return antwoord_met(token, ververs, code.scopes)
 
     def app_met(self, stand, client_id, ververs):
-        """(id, token, 'nu' of 'vorige') bij een vernieuwtoken van deze app."""
+        """(id, token, sinds) bij een vernieuwtoken van deze app; sinds is wanneer het is vervangen, of None."""
         kenmerk = digest(ververs)
         for tid, t in stand["tokens"].items():
             if t["soort"] == "app" and t["client"]["client_id"] == client_id and t["tot"] > self.klok():
                 if secrets.compare_digest(t["ververs"], kenmerk):
-                    return tid, t, "nu"
-                if t["vorige"] and secrets.compare_digest(t["vorige"][0], kenmerk):
-                    return tid, t, "vorige"
+                    return tid, t, None
+                for hash_, sinds in t["oud"]:
+                    if secrets.compare_digest(hash_, kenmerk):
+                        return tid, t, sinds
         return None
 
     async def load_refresh_token(self, client, refresh_token):
@@ -164,14 +169,14 @@ class Provider:
         with self.toegang.wijzig() as stand:
             gevonden = self.app_met(stand, client_id, oud)
             if gevonden:
-                tid, t, welke = gevonden
-                if welke == "nu":
-                    t["vorige"] = [t["ververs"], nu]
-                elif t["vorige"][1] < nu - HERHAAL_SEC:
+                tid, t, sinds = gevonden
+                if sinds is not None and sinds < nu - HERHAAL_SEC:
                     gevonden = None  # een oud token dat later terugkomt, kan gestolen zijn
                     del stand["tokens"][tid]
-                    self.toegang.noteer("app_hergebruik", t["naam"], t["naam"], False)
+                    self.toegang.noteer("app_hergebruik", "app " + t["naam"], t["naam"], False)
             if gevonden:
+                # Ook bij een herhaling: wie van de twee het andere token heeft, valt later door de mand.
+                t["oud"] = [*t["oud"], [t["ververs"], nu]][-MAX_OUD:]
                 geldig = [r for r in t["toegang"] if r[1] > nu][-3:]
                 t |= {"ververs": digest(ververs), "tot": nu + VERVERS_SEC, "toegang": [*geldig, [digest(token), nu + TOKEN_SEC]]}
         if not gevonden:
@@ -201,7 +206,7 @@ class Provider:
         with self.toegang.wijzig() as stand:
             t = stand["tokens"].pop(tid, None)
         if t:
-            self.toegang.noteer("token_weg", t["naam"], t["naam"])
+            self.toegang.noteer("token_weg", "app " + t["naam"], t["naam"])
 
 
 def nieuw_paar():

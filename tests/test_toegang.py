@@ -261,6 +261,8 @@ class TestPersonen(Eigen):
             na = self.toegang.lees()
             self.assertEqual([na[k] for k in ("personen", "tokens", "codes")], [voor[k] for k in ("personen", "tokens", "codes")], velden)
             self.assertIn(sessie, [s["id"] for s in na["sessies"].values()])
+        self.assertIn(("Huisgenoot", "geen_recht", "/toegang", False),
+                      [(r["wie"], r["wat"], r["doel"], r["goed"]) for r in self.toegang.logboek()])
         self.assertIn("Code voor Huisgenoot", self.doe("POST", "/toegang", http, data={"doe": "code", "persoon": lezer}).text)
 
     def test_laatste_beheerder_blijft(self):
@@ -279,6 +281,20 @@ class TestPersonen(Eigen):
         self.assertEqual(self.doe("GET", "/", http).status_code, 303)
         self.assertEqual(self.log_in(passkey, http=http).status_code, 403)
         self.assertIsNone(self.toegang.agent(sleutel))
+
+    def test_code_van_weggehaalde_beheerder(self):
+        eerste, _ = self.persoon("Eerste", http=self.browser())
+        for weg in (lambda p: self.toegang.persoon_weg(p, "test"), lambda p: self.toegang.zet_rol(p, "lezer", "test")):
+            ander = self.toegang.nieuwe_persoon("Ander", "beheerder", "test")
+            code = self.toegang.nieuwe_code(eerste, "Ander")
+            weg(ander)
+            self.assertEqual(self.doe("POST", "/passkey", data={"code": code}).status_code, 400)
+
+    def test_beschadigd_bestand(self):
+        with open(self.toegang.pad, "w") as f:
+            f.write('{"personen": {')
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(SystemExit, "beschadigd"):
+            toegang.main(["lijst"])
 
     def test_nieuwe_persoon_en_sessie_beeindigen(self):
         self.persoon()
@@ -434,6 +450,17 @@ class TestApps(Eigen):
         self.assertEqual(self.ververs(client, paar["refresh_token"])[0], 400)
         self.assertIsNone(self.lees(nieuw["access_token"]))
         self.assertIn("app_hergebruik", [r["wat"] for r in self.toegang.logboek()])
+        # Een dief die binnen een minuut herhaalt, valt op zodra de echte app weer vernieuwt.
+        self.nu = time.time()
+        client = self.koppel()
+        paar = self.wissel(client)[1]
+        echt = self.ververs(client, paar["refresh_token"])[1]
+        dief = self.ververs(client, paar["refresh_token"])[1]
+        self.nu += 3000
+        self.assertEqual(self.ververs(client, echt["refresh_token"])[0], 400)
+        self.assertIsNone(self.lees(dief["access_token"]))
+        self.assertEqual(self.ververs(client, dief["refresh_token"])[0], 400)
+        self.nu -= 3000
         client = self.koppel()
         paar = self.wissel(client)[1]
         self.assertEqual(self.wissel(client)[0], 400)  # dezelfde code nog eens
@@ -460,7 +487,8 @@ class TestApps(Eigen):
 
     def test_vreemde_apps(self):
         for adres in ("https://kwaad.example/cb", "http://bank.example.test/cb", "https://claude.ai.kwaad.example/cb",
-                      "https://claude.ai@kwaad.example/cb", "javascript:alert(1)", "app://x"):
+                      "https://claude.ai@kwaad.example/cb", "javascript:alert(1)", "app://x",
+                      "https://claude.ai:444/api/mcp/auth_callback", "https://claude.ai/public/x"):
             self.assertEqual(self.meld_aan(adres)[0], 400, adres)
         status, app = self.meld_aan("https://claude.ai/api/mcp/auth_callback", token_endpoint_auth_method="client_secret_post")
         self.assertEqual((status, app["token_endpoint_auth_method"], app.get("client_secret")), (201, "none", None))

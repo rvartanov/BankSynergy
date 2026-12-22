@@ -3,7 +3,7 @@
 Haalt banktransacties en saldi op via [Enable Banking](https://enablebanking.com) (PSD2, alleen-lezen) en schrijft ze naar CSV en JSON. Bedoeld als invoer voor een persoonlijk huishoudboek dat door een Claude-sessie wordt bijgehouden.
 
 - Eén bestand, `eb_sync.py`, alleen Python-standaardbibliotheek. Ondertekenen gaat via de `openssl`-opdracht.
-- Optioneel: `bank_mcp.py`, een alleen-lezen MCP-server waarmee een agent saldi en transacties kan opvragen. Zie [docs/mcp.md](docs/mcp.md).
+- Optioneel: `bank_mcp.py`, een alleen-lezen MCP-server waarmee een agent saldi en transacties kan opvragen. Zie [docs/mcp.md](docs/mcp.md). Het beheerscherm staat in [docs/scherm.md](docs/scherm.md).
 - Gebruikt Enable Banking in **restricted mode**: gratis, alleen voor eigen rekeningen die in het Control Panel aan de applicatie zijn gekoppeld, niet-commercieel gebruik.
 - Kan geen betalingen doen: alleen de endpoints `/aspsps`, `/auth`, `/sessions`, `/accounts/{uid}/transactions` en `/accounts/{uid}/balances` worden gebruikt.
 

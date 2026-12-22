@@ -175,6 +175,28 @@ class Bank:
                                   "opgehaald_om": self.tijdstip(item)})
         return {"saldi": rijen, "meldingen": meldingen}
 
+    def overzicht(self):
+        """De stand voor het beheerscherm: per bank de geldigheid en per rekening de saldi."""
+        saldi, banken = self.saldi(), {}
+        for naam, sessie in self.koppelingen().items():
+            banken[naam] = {"naam": naam, "dagen": self.dagen_geldig(sessie), "tot": sessie["valid_until"],
+                            "rekeningen": []}
+        for naam, label, _acc in self.per_rekening():
+            if naam in banken:
+                banken[naam]["rekeningen"].append(
+                    {"label": label.removeprefix(naam + " "), "saldi": [r for r in saldi["saldi"] if r["rekening"] == label]})
+        oudste = min((r["opgehaald_om"] for r in saldi["saldi"]), default=None)
+        return {"banken": list(banken.values()), "meldingen": saldi["meldingen"],
+                "bijgewerkt": oudste and oudste[11:16]}
+
+    def vergeet(self, uids):
+        """Na opnieuw koppelen: bankgegevens van de oude koppeling hoeven niet te blijven."""
+        weg = set(uids)
+        with self.lock:
+            for bewaard in (self.geheugen, self.wacht):
+                for sleutel in [s for s in bewaard if s[1] in weg]:
+                    del bewaard[sleutel]
+
     def transacties(self, van, tot=None, bank=None, zoek=None, vers=False):
         try:
             van_d = dt.date.fromisoformat(van)
@@ -222,8 +244,8 @@ class Bank:
 
 # --- MCP ---------------------------------------------------------------------------------
 
-def maak_app(bank, hosts, bewijs):
-    """bewijs: de mvd_verify.Verifier die de token van een agent controleert."""
+def maak_app(bank, hosts, bewijs, extra=()):
+    """bewijs: de mvd_verify.Verifier die de token van een agent controleert. extra: routes van het beheerscherm."""
     import anyio.to_thread
     from mcp.server.auth.middleware.auth_context import get_access_token
     from mcp.server.auth.provider import AccessToken
@@ -294,9 +316,24 @@ def maak_app(bank, hosts, bewijs):
         return JSONResponse({"status": "ok" if ok else "problem",
                              "toestemming_nog_dagen": min(dagen, default=None)}, 200 if ok else 503)
 
-    return server.streamable_http_app(
+    app = server.streamable_http_app(
         stateless_http=True, json_response=True,
         transport_security=TransportSecuritySettings(allowed_hosts=hosts, allowed_origins=[]))
+    app.router.routes.extend(extra)
+    return app
+
+
+def beheerscherm(bank):
+    """De routes van het scherm, of geen als het niet is ingesteld (docs/scherm.md)."""
+    if not os.environ.get("BANK_WEB_CLIENT"):
+        return []
+    import bank_web
+    basis, mvd = (os.environ.get(naam, "").rstrip("/") for naam in ("BANK_WEB_URL", "BANK_WEB_MVD"))
+    if not basis.startswith("https://") or not mvd.startswith("https://"):
+        raise SystemExit("Zet BANK_WEB_URL en BANK_WEB_MVD op een adres met https://.")
+    inlog = bank_web.Inlog(mvd, os.environ["BANK_WEB_CLIENT"], basis + "/inloggen/klaar",
+                           mvd_verify.KeySet(mvd + "/oidc/jwks"))
+    return bank_web.maak_routes(bank, basis, inlog, os.environ.get("EB_REDIRECT_URL", eb_sync.REDIRECT))
 
 
 def main():
@@ -312,7 +349,8 @@ def main():
     hosts = [f"127.0.0.1:{poort}", f"localhost:{poort}"]
     if os.environ.get("BANK_MCP_HOST"):  # de naam waaronder de proxy de server aanbiedt
         hosts.append(os.environ["BANK_MCP_HOST"])
-    uvicorn.run(maak_app(Bank(eb_sync.need_conf()), hosts, bewijs), host="127.0.0.1", port=poort,
+    bank = Bank(eb_sync.need_conf())
+    uvicorn.run(maak_app(bank, hosts, bewijs, beheerscherm(bank)), host="127.0.0.1", port=poort,
                 access_log=False, log_level="warning")
 
 

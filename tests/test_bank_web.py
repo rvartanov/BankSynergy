@@ -205,6 +205,13 @@ class TestKoppelen(Scherm):
                 self.assertNotIn("NL13", tekst)
                 self.assertEqual(self.sessies(), SESSIES)
 
+    def test_herladen_houdt_de_uitslag(self):
+        self.start()
+        for _ in range(2):
+            self.doe("GET", "/koppelen/terug", params={"state": self.auth["state"], "code": "c"})
+        self.assertIn("is gekoppeld", self.doe("GET", "/").text)
+        self.assertEqual(self.gezien.count(("POST", "/sessions")), 1)
+
     def test_melding_als_een_rekening_wegvalt(self):
         self.bank_antwoord = NIEUW | {"accounts": [NIEUW["accounts"][0] | {"account_id": {"iban": "NL00TEST0000009999"}}]}
         self.start()
@@ -258,6 +265,16 @@ class TestPlakken(TestKoppelen):
         self.assertNotIn('http-equiv="refresh"', pagina.text)
         self.assertIn('name="adres"', pagina.text)
         self.assertIn("is gekoppeld", self.terug(code="c"))
+
+
+    def test_plakken_na_afgelopen_sessie(self):
+        self.start()
+        self.nu += bank_web.SESSIE_SEC + 1
+        adres = self.redirect + "?" + urllib.parse.urlencode({"state": self.auth["state"], "code": "c"})
+        verder = self.mvd_stap(self.doe("POST", "/koppelen/plakken", data={"adres": adres})).headers["location"]
+        self.assertTrue(verder.startswith("/koppelen/terug?"))
+        self.doe("GET", verder)
+        self.assertIn("is gekoppeld", self.doe("GET", "/").text)
 
 
 class TestOpmaak(unittest.TestCase):

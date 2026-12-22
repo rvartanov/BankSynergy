@@ -20,7 +20,7 @@ INLOG_SEC = 10 * 60      # zo lang mag het inloggen bij MVD duren
 KOPPEL_SEC = 30 * 60     # en het inloggen bij de bank
 VERS_INGELOGD_SEC = 5 * 60   # koppelen vraagt een passkey die niet ouder is dan dit
 LEES_SEC = 5 * 60        # met deze ruimte om de pagina te lezen
-MAX_OPEN = 100           # zoveel openstaande aanvragen onthouden we hooguit
+MAX_OPEN = 1000          # zoveel openstaande aanvragen onthouden we hooguit
 MAX_FORMULIER = 8192
 SESSIE, START = "__Host-bank", "__Host-bank-start"
 MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -147,13 +147,20 @@ class Geheugen:
                 self.items.popitem(last=False)
             self.items[digest(sleutel)] = (nu + duur, waarde)
 
-    def lees(self, sleutel, weg=False):
+    def lees(self, sleutel):
+        with self.lock:
+            tot, waarde = self.items.get(digest(sleutel or ""), (0, None))
+            return waarde if tot > self.klok() else None
+
+    def neem(self, sleutel, mits=lambda waarde: True):
+        """Leest en verwijdert in één stap, zodat een waarde maar één keer werkt."""
         with self.lock:
             k = digest(sleutel or "")
             tot, waarde = self.items.get(k, (0, None))
-            if weg or tot <= self.klok():
-                self.items.pop(k, None)
-            return waarde if tot > self.klok() else None
+            if tot <= self.klok() or not mits(waarde):
+                return None
+            del self.items[k]
+            return waarde
 
 
 def digest(tekst):
@@ -184,7 +191,7 @@ class Inlog:
 
     def rond_af(self, vraag, browser):
         """Geeft (Sessie, waarheen). Melding als MVD of de browser iets anders zegt."""
-        begin = self.open.lees(vraag.get("state"), weg=True)
+        begin = self.open.neem(vraag.get("state"))
         if not begin or not secrets.compare_digest(begin["browser"], digest(browser or "")):
             raise Melding("inlog_fout")
         if vraag.get("error"):
@@ -256,10 +263,9 @@ class Koppelaar:
 
     def rond_af(self, state, code, sub):
         """Slaat de nieuwe koppeling pas op als de bank rekeningen geeft."""
-        begin = self.open.lees(state)
-        if not begin or begin["sub"] != sub:
+        begin = self.open.neem(state, lambda b: b["sub"] == sub)
+        if not begin:
             raise Melding("onbekend")
-        self.open.lees(state, weg=True)
         bank = begin["bank"]
         if not code:
             raise Melding("afgebroken")
@@ -430,6 +436,7 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
     Enable Banking staat; is dat niet van dit scherm, dan plakt de beheerder de adresregel."""
     host = urllib.parse.urlsplit(basis).netloc
     sessies, koppelaar = Geheugen(klok), Koppelaar(bank, redirect, klok)
+    draden = anyio.CapacityLimiter(8)  # een traag MVD of trage bank houdt zo de MCP-tools niet op
     plakken = redirect != basis + "/koppelen/terug"
 
     def ga(naar):
@@ -465,6 +472,10 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
                 te_oud = vers and sessie and klok() - sessie.ingelogd > VERS_INGELOGD_SEC + LEES_SEC
                 if not open_voor_iedereen and (not sessie or te_oud):
                     hier = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+                    if formulier.get("adres"):  # een geplakte koppeling gaat na het inloggen verder
+                        state, code = eb_sync.lees_terugkeer(formulier["adres"])
+                        hier, vraag = "/koppelen/terug", {"state": state, "code": code}
+                        return naar_inloggen(f"{hier}?{urllib.parse.urlencode(vraag)}")
                     return naar_inloggen(hier if lees else "/", vers)
                 try:
                     return functie(request, pagina, sessie, formulier)
@@ -473,7 +484,7 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
                 except Exception as fout:  # nooit bankgegevens in het log of op de foutpagina
                     log.error("scherm %s mislukt: %s", functie.__name__, type(fout).__name__)
                     return pagina.fout(Melding("mislukt"), 500)
-            return await anyio.to_thread.run_sync(werk)
+            return await anyio.to_thread.run_sync(werk, limiter=draden)
         return route
 
     def overzicht(_request, pagina, sessie, _formulier):
@@ -500,7 +511,9 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
         try:
             sessie.melding = koppelaar.rond_af(state, code, sessie.sub)
         except Melding as m:
-            sessie.melding = ("danger", [(m.sleutel, m.waarden)])
+            # wie de pagina herlaadt, houdt de uitslag van de eerste keer
+            if not (m.sleutel == "onbekend" and sessie.melding):
+                sessie.melding = ("danger", [(m.sleutel, m.waarden)])
         return ga("/")
 
     def terug_van_bank(request, _pagina, sessie, _formulier):

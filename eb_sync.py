@@ -128,11 +128,16 @@ def cmd_banks(a):
 PENDING = os.path.join(HOME, "pending.json")
 
 
-def start_link(conf, bank_name, country):
+class Koppelfout(Exception):
+    """Koppelen kan zo niet; de tekst zegt waarom."""
+
+
+def begin_koppeling(conf, bank_name, country, redirect=REDIRECT):
+    """Vraagt toestemming aan bij een bank. Geeft (adres van de bank, state, banknaam, geldig tot)."""
     banks = call(conf, "GET", "/aspsps", params={"country": country}).get("aspsps", [])
     match = [b for b in banks if b["name"].lower() == bank_name.lower()]
     if not match:
-        raise SystemExit("Bank niet gevonden. Gebruik een naam uit: python3 eb_sync.py banks")
+        raise Koppelfout("Bank niet gevonden. Gebruik een naam uit: python3 eb_sync.py banks")
     bank = match[0]
     secs = min(bank.get("maximum_consent_validity") or 180 * 86400, 180 * 86400)
     until = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=secs - 3600)).isoformat()
@@ -140,29 +145,47 @@ def start_link(conf, bank_name, country):
     res = call(conf, "POST", "/auth", {
         "access": {"valid_until": until},
         "aspsp": {"name": bank["name"], "country": country},
-        "state": state, "redirect_url": REDIRECT, "psu_type": "personal"})
-    pending = load(PENDING, {})
-    pending[state] = {"bank": bank["name"], "until": until}
-    save(PENDING, pending)
-    return res["url"], state
+        "state": state, "redirect_url": redirect, "psu_type": "personal"})
+    return res["url"], state, bank["name"], until
+
+
+def rond_koppeling_af(conf, until, code):
+    """Ruilt de code van de bank voor een koppeling, zonder die op te slaan."""
+    s = call(conf, "POST", "/sessions", {"code": code})
+    return {"session_id": s["session_id"], "valid_until": s.get("access", {}).get("valid_until", until),
+            "accounts": [{"uid": x["uid"], "iban": (x.get("account_id") or {}).get("iban"),
+                          "name": x.get("name"), "currency": x.get("currency")} for x in s["accounts"]]}
+
+
+def bewaar_koppeling(bank, sessie):
+    save(SESS, load(SESS, {}) | {bank: sessie})
+
+
+def lees_terugkeer(back_url):
+    """(state, code) uit de adresregel waarmee de bank terugkwam."""
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(back_url.strip()).query)
+    return q.get("state", [""])[0], q.get("code", [""])[0]
+
+
+def start_link(conf, bank_name, country):
+    try:
+        url, state, bank, until = begin_koppeling(conf, bank_name, country)
+    except Koppelfout as e:
+        raise SystemExit(str(e)) from None
+    save(PENDING, load(PENDING, {}) | {state: {"bank": bank, "until": until}})
+    return url, state
 
 
 def finish_link(conf, back_url):
-    q = urllib.parse.parse_qs(urllib.parse.urlparse(back_url.strip()).query)
+    state, code = lees_terugkeer(back_url)
     pending = load(PENDING, {})
-    state = q.get("state", [None])[0]
-    if state not in pending or "code" not in q:
+    if state not in pending or not code:
         raise SystemExit("Deze adresregel hoort niet bij een openstaande koppeling (state/code ontbreekt).")
     p = pending.pop(state)
-    s = call(conf, "POST", "/sessions", {"code": q["code"][0]})
-    sessions = load(SESS, {})
-    sessions[p["bank"]] = {
-        "session_id": s["session_id"], "valid_until": s.get("access", {}).get("valid_until", p["until"]),
-        "accounts": [{"uid": x["uid"], "iban": (x.get("account_id") or {}).get("iban"),
-                      "name": x.get("name"), "currency": x.get("currency")} for x in s["accounts"]]}
-    save(SESS, sessions)
+    sessie = rond_koppeling_af(conf, p["until"], code)
+    bewaar_koppeling(p["bank"], sessie)
     save(PENDING, pending)
-    print(f'Gekoppeld: {p["bank"]}, {len(s["accounts"])} rekening(en), geldig tot {sessions[p["bank"]]["valid_until"][:10]}.')
+    print(f'Gekoppeld: {p["bank"]}, {len(sessie["accounts"])} rekening(en), geldig tot {sessie["valid_until"][:10]}.')
 
 
 def cmd_link(a):

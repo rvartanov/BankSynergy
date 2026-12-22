@@ -365,8 +365,10 @@ def main():
     mvd = os.environ.get("MVD_ISSUER", "").rstrip("/")
     if mvd:
         bewijs, scherm = met_mvd(bank, mvd)
+    elif any(os.environ.get(naam) for naam in ("BANK_WEB_CLIENT", "BANK_WEB_MVD", "MVD_AUDIENCE")):
+        raise SystemExit("Zet MVD_ISSUER, of haal de andere instellingen van MVD weg (docs/mvd.md).")
     else:
-        basis = os.environ.get("BANK_WEB_URL", f"http://localhost:{poort}").rstrip("/")
+        basis = os.environ.get("BANK_WEB_URL", f"http://localhost:{poort}").rstrip("/").lower()
         hosts.append(urllib.parse.urlsplit(basis).netloc)
         bewijs, scherm = zelfstandig(bank, basis)
         log.info("zonder MVD, scherm op %s", basis)

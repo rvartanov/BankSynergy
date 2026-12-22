@@ -41,7 +41,9 @@ Nodig: Linux of macOS, Python 3.13, `git` en `openssl`. Gebruik Chrome of Edge: 
    ```
 
 5. Open `http://localhost:8768/toegang`, vul de code in en bewaar je passkey. Log daarna in.
-6. Kies "Andere bank koppelen", log in bij je bank en plak de adresregel van de pagina die niet laadt.
+6. Kies "Nieuwe bank toevoegen", log in bij je bank en plak de adresregel van de pagina die niet laadt.
+
+Inlogcookies op `localhost` gaan ook naar andere programma's die op deze computer een webpagina aanbieden. Draai daar dus alleen wat je vertrouwt.
 
 Stoppen doe je met Ctrl+C. Je koppelingen en passkey blijven bewaard.
 
@@ -52,7 +54,7 @@ Voor Debian 13. Nodig: een eigen adres met HTTPS dat alleen op je privénetwerk 
 1. Als root, de code en de pakketten:
 
    ```bash
-   apt install git openssl python3-venv
+   apt install sudo git openssl python3-venv
    git clone https://github.com/rvartanov/banksynergy /opt/banksynergy
    python3 -m venv /opt/banksynergy/.venv
    /opt/banksynergy/.venv/bin/pip install --require-hashes --only-binary :all: -r /opt/banksynergy/requirements.lock
@@ -98,6 +100,7 @@ Allemaal omgevingsvariabelen; op een server staan ze in `/etc/banksynergy/env`. 
 |---|---|---|
 | `BANK_WEB_URL` | `http://localhost:<poort>` | adres van het scherm. Met `https://`, behalve op `localhost` |
 | `BANK_MCP_PORT` | `8768` | poort op deze computer |
+| `BANK_MCP_HOST` | leeg | extra naam waaronder een proxy `/mcp` aanbiedt |
 | `BANK_LAND` | `NL` | land van de banken in de keuzelijst, zoals `BE` of `DE` |
 | `EB_STATE_DIR` | `~/.banksynergy` | map met de koppelingen en wie erin mag |
 | `EB_APP_ID` | uit `eb_sync.py setup` | Application ID |

@@ -256,7 +256,13 @@ class TestKoppelen(Scherm):
 
     def test_andere_bank(self):
         self.log_in("/koppelen")
-        lijst = self.doe("GET", "/koppelen").text
+        self.gezien.clear()
+        eerst = self.doe("GET", "/koppelen").text  # eerst de uitleg, nog zonder lijst
+        self.assertIn("https://enablebanking.com/cp/applications", eerst)
+        self.assertNotIn("<option", eerst)
+        self.assertEqual(self.gezien, [])
+        lijst = self.doe("GET", "/koppelen?lijst=1").text
+        self.assertNotIn("<option>Testbank<", lijst)  # die is al gekoppeld
         self.assertIn("<option>Nieuwe &lt;b&gt;bank&lt;/b&gt;</option>", lijst)
         self.assertIn("Control Panel", self.doe("GET", "/koppelen", params={"bank": "Nieuwe <b>bank</b>"}).text)
         self.assertIn("niet in de lijst", self.doe("GET", "/koppelen", params={"bank": "Weg"}).text)

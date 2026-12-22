@@ -1,6 +1,6 @@
 # Inloggen via MVD (optioneel)
 
-Gebruik je al [MegaVibe Dashboard](https://github.com/rvartanov/megavibe-dashboard) (MVD), dan kan dat bepalen wie erin mag, in plaats van `eigen_toegang.py`. Zet daarvoor `MVD_ISSUER`. De eigen passkeys en agentsleutels werken dan niet. De rest van de installatie is gelijk aan [Installeren](installeren.md#op-een-server).
+Gebruik je al [MegaVibe Dashboard](https://github.com/rvartanov/megavibe-dashboard) (MVD), dan kan dat bepalen wie erin mag, in plaats van `eigen_toegang.py`. Zet daarvoor `MVD_ISSUER`. De eigen passkeys en agentsleutels werken dan niet. Stap 1 tot en met 4 van [Installeren op een server](installeren.md#op-een-server) blijven gelijk; de code en `/toegang` heb je niet nodig.
 
 | Instelling | Wat |
 |---|---|

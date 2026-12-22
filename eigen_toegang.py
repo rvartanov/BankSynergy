@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Toegang zonder MVD: passkeys voor de beheerder en een sleutel per agent.
 
-  python3 eigen_toegang.py passkey          # code om een passkey toe te voegen (30 minuten geldig)
-  python3 eigen_toegang.py passkey-weg 2    # nummer uit 'lijst'
-  python3 eigen_toegang.py agent claude     # nieuwe sleutel voor een agent; vervangt een oude
-  python3 eigen_toegang.py agent-weg claude
-  python3 eigen_toegang.py lijst
+  .venv/bin/python eigen_toegang.py passkey          # code om een passkey toe te voegen (30 minuten geldig)
+  .venv/bin/python eigen_toegang.py passkey-weg 2    # nummer uit 'lijst'
+  .venv/bin/python eigen_toegang.py agent claude     # nieuwe sleutel voor een agent; vervangt een oude
+  .venv/bin/python eigen_toegang.py agent-weg claude
+  .venv/bin/python eigen_toegang.py lijst
 
 Wie dit op de computer zelf mag draaien, is de beheerder. Alles staat in toegang.json in de map
 van EB_STATE_DIR; van codes en sleutels alleen de hash. De server leest het bestand bij elk
 verzoek, dus herstarten hoeft niet. Zie docs/installeren.md.
 """
-import argparse, contextlib, dataclasses, datetime as dt, fcntl, os, re, secrets, time, urllib.parse
+import argparse, contextlib, copy, dataclasses, datetime as dt, fcntl, os, re, secrets, time, urllib.parse
 
 import webauthn
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url, options_to_json
@@ -39,7 +39,7 @@ class Toegang:
         return os.path.join(eb_sync.HOME, "toegang.json")
 
     def lees(self):
-        return LEEG | eb_sync.load(self.pad, {})
+        return copy.deepcopy(LEEG) | eb_sync.load(self.pad, {})
 
     @contextlib.contextmanager
     def wijzig(self):
@@ -102,16 +102,18 @@ class PasskeyInlog:
     def __init__(self, toegang, basis, klok=time.time):
         self.toegang, self.basis, self.klok = toegang, basis, klok
         self.rp = urllib.parse.urlsplit(basis).hostname
-        self.open = Geheugen(klok)
+        # Apart: inloggen kan iedereen beginnen, toevoegen alleen met een code. Zo verdringt een stroom
+        # verzoeken nooit een passkey die net wordt toegevoegd.
+        self.open = {"inloggen": Geheugen(klok), "toevoegen": Geheugen(klok)}
 
-    def bewaar(self, **waarden):
+    def bewaar(self, soort, **waarden):
         """Een aanvraag die bij deze browser hoort. Geeft (state, waarde voor het startkoekje)."""
         state, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        self.open.zet(state, waarden | {"uitdaging": secrets.token_bytes(32), "browser": digest(browser)}, INLOG_SEC)
+        self.open[soort].zet(state, waarden | {"uitdaging": secrets.token_bytes(32), "browser": digest(browser)}, INLOG_SEC)
         return state, browser
 
     def neem(self, soort, state, browser):
-        begin = self.open.neem(state, lambda b: b["soort"] == soort)
+        begin = self.open[soort].neem(state)
         if not begin or not secrets.compare_digest(begin["browser"], digest(browser or "")):
             raise Melding("inlog_fout")
         return begin
@@ -119,13 +121,13 @@ class PasskeyInlog:
     # inloggen
 
     def begin(self, naar, vers):
-        state, browser = self.bewaar(soort="inloggen", naar=naar)
+        state, browser = self.bewaar("inloggen", naar=naar)
         return "/inloggen?" + urllib.parse.urlencode({"state": state}), browser
 
     def opties(self, state):
         """Wat de browser aan de passkey vraagt, of None als de aanvraag verlopen is."""
-        begin = self.open.lees(state)
-        if not begin or begin["soort"] != "inloggen":
+        begin = self.open["inloggen"].lees(state)
+        if not begin:
             return None
         return options_to_json(webauthn.generate_authentication_options(
             rp_id=self.rp, challenge=begin["uitdaging"], user_verification=UserVerificationRequirement.REQUIRED))
@@ -156,9 +158,9 @@ class PasskeyInlog:
         stand, code_hash = self.toegang.lees(), digest(schoon(code))
         if not self.toegang.code_klopt(stand, code_hash):
             raise Melding("code_fout")
-        state, browser = self.bewaar(soort="toevoegen", code=code_hash)
+        state, browser = self.bewaar("toevoegen", code=code_hash)
         opties = webauthn.generate_registration_options(
-            rp_id=self.rp, rp_name="BankSynergy", user_name="beheerder", challenge=self.open.lees(state)["uitdaging"],
+            rp_id=self.rp, rp_name="BankSynergy", user_name="beheerder", challenge=self.open["toevoegen"].lees(state)["uitdaging"],
             authenticator_selection=AuthenticatorSelectionCriteria(
                 resident_key=ResidentKeyRequirement.REQUIRED, user_verification=UserVerificationRequirement.REQUIRED),
             exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(p["id"])) for p in stand["passkeys"]])
@@ -196,6 +198,13 @@ def toon(stand):
         print(f'  {naam}, sleutel gemaakt {datum(agent["gemaakt"])}')
 
 
+def juiste_gebruiker():
+    """Als een andere gebruiker schrijft, kan de dienst het bestand niet meer lezen en komt niemand binnen."""
+    if os.path.isdir(eb_sync.HOME) and os.stat(eb_sync.HOME).st_uid != os.geteuid():
+        raise SystemExit(f"{eb_sync.HOME} is van een andere gebruiker. Draai dit als de gebruiker van de dienst:\n"
+                         f"  sudo -u banksynergy env EB_STATE_DIR={eb_sync.HOME} .venv/bin/python eigen_toegang.py ...")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="BankSynergy: wie erin mag, zonder MVD")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -205,6 +214,8 @@ def main(argv=None):
     sub.add_parser("agent-weg", help="sleutel van een agent intrekken").add_argument("naam")
     sub.add_parser("lijst", help="wie erin mag")
     a, toegang = p.parse_args(argv), Toegang()
+    juiste_gebruiker()
+    print(f"Bestand: {toegang.pad}")
     if a.cmd == "passkey":
         print(f"Open de pagina /toegang van het scherm en vul deze code in (30 minuten geldig):\n\n  {toegang.nieuwe_code()}\n")
     elif a.cmd == "agent":

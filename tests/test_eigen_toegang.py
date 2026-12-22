@@ -168,6 +168,13 @@ class TestPasskey(Eigen):
         self.assertEqual(self.doe("GET", "/").status_code, 303)
         self.assertEqual(self.log_in(passkey).status_code, 403)
 
+    def test_stroom_verzoeken_verdringt_toevoegen_niet(self):
+        state, opties = self.formulier(self.doe("POST", "/toegang", data={"code": self.toegang.nieuwe_code()}))
+        for _ in range(bank_web.MAX_OPEN + 1):
+            self.inlog.begin("/", False)
+        self.assertEqual(self.doe("POST", "/toegang/klaar",
+                                  data={"state": state, "antwoord": Passkey().maak(opties)}).status_code, 303)
+
     def test_andere_site_en_script(self):
         for pad in ("/toegang", "/toegang/klaar", "/inloggen/klaar", "/uitloggen"):
             for origin in ("https://kwaad.example", None):
@@ -207,6 +214,11 @@ class TestAgents(Eigen):
         with self.assertRaises(mvd_verify.InvalidToken):
             agents.verify(nieuw)
 
+    def test_andere_gebruiker(self):
+        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1), self.assertRaises(SystemExit):
+            eigen_toegang.main(["agent", "boekhouder"])
+        self.assertFalse(os.path.exists(self.toegang.pad))
+
     def test_foute_opdrachten(self):
         for opdracht in (["agent", "a\nb"], ["agent", ""], ["agent-weg", "niemand"], ["passkey-weg", "1"], ["passkey-weg", "0"]):
             with self.assertRaises(SystemExit):
@@ -214,6 +226,11 @@ class TestAgents(Eigen):
 
 
 class TestInstellen(Eigen):
+    def test_mvd_half_ingesteld(self):
+        with mock.patch.dict(os.environ, {"BANK_WEB_CLIENT": "c"}, clear=True), \
+                mock.patch.object(eb_sync, "need_conf", return_value={}), self.assertRaisesRegex(SystemExit, "MVD_ISSUER"):
+            bank_mcp.main()
+
     def test_adres(self):
         for goed, terug in (("https://bank.example.test", "https://bank.example.test/koppelen/terug"),
                             ("http://localhost:8768", eb_sync.REDIRECT)):

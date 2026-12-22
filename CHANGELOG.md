@@ -7,6 +7,7 @@
 - MIT-licentie.
 - `BANK_LAND` kiest het land van de banken in het scherm.
 - Let op: de standaardmap is nu `~/.banksynergy`. Hernoem een bestaande map, of zet `EB_STATE_DIR` op de oude. `eb_sync.py fetch` haalt standaard 89 dagen op en schrijft naar `bank-uitvoer`.
+- Beheerscherm: "Nieuwe bank toevoegen" legt eerst de stap bij Enable Banking uit en toont daarna pas de lijst met banken.
 - Beheerscherm: knop om de saldi te verbergen. De keuze blijft op het apparaat bewaard.
 - Beheerscherm (`bank_web.py`): saldi en geldigheid per bank, en banken (opnieuw) koppelen in de browser. Inloggen gaat met de passkey van MVD. Staat uit tot `BANK_WEB_CLIENT` is gezet. Zie `docs/mvd.md`.
 - Alleen-lezen MCP-server `bank_mcp.py` met de tools `rekeningen`, `saldi` en `transacties`, en toegang per agent met een bewijs van MVD. Zie `docs/mcp.md`.

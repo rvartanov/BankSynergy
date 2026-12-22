@@ -24,8 +24,8 @@ Veel banken staan zonder aanwezige gebruiker maar 4 keer per dag ophalen toe en 
 Maak op de computer waar BankSynergy draait een sleutel per agent (op een server als gebruiker van de dienst, zie [Installeren](installeren.md#op-een-server)):
 
 ```bash
-python3 eigen_toegang.py agent boekhouder       # toont de sleutel één keer; opnieuw = vervangen
-python3 eigen_toegang.py agent-weg boekhouder   # werkt meteen niet meer
+.venv/bin/python eigen_toegang.py agent boekhouder       # toont de sleutel één keer; opnieuw = vervangen
+.venv/bin/python eigen_toegang.py agent-weg boekhouder   # werkt meteen niet meer
 ```
 
 De agent stuurt hem mee als `Authorization: Bearer <sleutel>`. Bijvoorbeeld in Claude Code:
@@ -42,7 +42,7 @@ curl -sSf http://localhost:8768/mcp -H "Authorization: Bearer <sleutel>" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"saldi","arguments":{}}}'
 ```
 
-Een agent in de cloud kan niet bij je computer of privénetwerk. Wil je dat toch, laat een ingang op internet dan alleen `/mcp` doorgeven en nooit het scherm.
+Een agent in de cloud kan niet bij je computer of privénetwerk. Wil je dat toch, laat een ingang op internet dan alleen `/mcp` doorgeven en nooit het scherm. Heeft die ingang een andere naam dan het scherm, zet die naam dan in `BANK_MCP_HOST`.
 
 ## Veiligheid
 

@@ -55,7 +55,7 @@ TEKST = {  # sleutel: (Nederlands, Engels)
     "verborgen": ("Saldo verborgen", "Balance hidden"),
     "geen_saldo": ("Geen saldo", "No balance"),
     "opnieuw": ("Opnieuw koppelen", "Link again"),
-    "andere": ("Andere bank koppelen", "Link another bank"),
+    "andere": ("Nieuwe bank toevoegen", "Add a new bank"),
     "koppel_titel": ("{bank} koppelen", "Link {bank}"),
     "koppel_uitleg": ("Je logt in bij je bank en geeft toestemming om saldi en transacties te lezen. "
                       "Betalen kan hiermee niet.",
@@ -63,6 +63,16 @@ TEKST = {  # sleutel: (Nederlands, Engels)
                       "This cannot make payments."),
     "koppel_oud": ("De huidige koppeling blijft werken tot de nieuwe klaar is.",
                    "The current link keeps working until the new one is ready."),
+    "nieuw_uitleg": ("Een nieuwe bank voeg je eerst toe bij Enable Banking. Anders geeft de bank geen gegevens.",
+                     "Add a new bank at Enable Banking first. Otherwise the bank returns no data."),
+    "nieuw_1": ("Open je applicatie in het Control Panel van Enable Banking.",
+                "Open your application in the Enable Banking Control Panel."),
+    "nieuw_2": ("Koppel daar de rekening aan de applicatie. Je logt daarvoor in bij je bank.",
+                "Link the account to the application there. You sign in at your bank to do this."),
+    "nieuw_3": ("Kom hier terug en kies je bank.", "Come back here and choose your bank."),
+    "nieuw_klaar": ("Gedaan, kies je bank", "Done, choose your bank"),
+    "nieuw_lijst": ("Staat je bank er niet bij? Als hij al gekoppeld is, vind je hem op het overzicht.",
+                    "Is your bank not listed? If it is already linked, you find it on the overview."),
     "control": ("Gaat het om een nieuwe rekening? Voeg die eerst toe in het Control Panel van Enable Banking. "
                 "Anders geeft de bank geen gegevens.",
                 "Is this a new account? Add it in the Enable Banking Control Panel first. "
@@ -114,8 +124,8 @@ TEKST = {  # sleutel: (Nederlands, Engels)
     "eerste_keer": ("Eerste keer, of een nieuw apparaat? Voeg een passkey toe",
                     "First time, or a new device? Add a passkey"),
     "toevoegen": ("Passkey toevoegen", "Add a passkey"),
-    "code_uitleg": ("Maak op de computer waar BankSynergy draait een code met: python3 eigen_toegang.py passkey",
-                    "On the computer that runs BankSynergy, make a code with: python3 eigen_toegang.py passkey"),
+    "code_uitleg": ("Maak op de computer waar BankSynergy draait een code met: .venv/bin/python eigen_toegang.py passkey",
+                    "On the computer that runs BankSynergy, make a code with: .venv/bin/python eigen_toegang.py passkey"),
     "code": ("Code", "Code"),
     "maak_uitleg": ("De code klopt. Je apparaat vraagt nu om een passkey te bewaren.",
                     "The code is correct. Your device will now ask you to save a passkey."),
@@ -454,12 +464,17 @@ class Pagina:
                 f'{e(bedrag(rij["bedrag"], rij["valuta"], self.taal))}</strong>'
                 f'<span class="ds-muted">{self.h(soort)}{op}</span></span></li>')
 
+    def eerst_toevoegen(self):
+        return self.heel(self.t("andere"), (
+            f'<p>{self.h("nieuw_uitleg")}</p><ol><li>{self.h("nieuw_1")}<br>'
+            '<a href="https://enablebanking.com/cp/applications" target="_blank" rel="noreferrer">'
+            f'{self.h("control_link")}</a></li><li>{self.h("nieuw_2")}</li><li>{self.h("nieuw_3")}</li></ol>'
+            f'<p><a class="ds-btn ds-btn--primary" href="/koppelen?lijst=1">{self.h("nieuw_klaar")}</a></p>{self.terug()}'))
+
     def kiezen(self, namen):
         opties = "".join(f"<option>{e(n)}</option>" for n in namen)
         return self.heel(self.t("andere"), (
-            f'<p>{self.h("control")}</p><p><a href="https://enablebanking.com/cp/applications" rel="noreferrer">'
-            f'{self.h("control_link")}</a></p>'
-            f'<form method="get" action="/koppelen"><label class="ds-field"><span class="ds-label">{self.h("bank")}'
+            f'<p>{self.h("nieuw_lijst")}</p><form method="get" action="/koppelen"><label class="ds-field"><span class="ds-label">{self.h("bank")}'
             f'</span><select class="ds-select" name="bank" required><option value="">{self.h("kies")}</option>{opties}'
             f'</select></label><button class="ds-btn ds-btn--primary">{self.h("verder")}</button></form>{self.terug()}'))
 
@@ -571,7 +586,9 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
     def koppelen(request, pagina, _sessie, _formulier):
         gekoppeld, naam = bank.koppelingen(), request.query_params.get("bank")
         if not naam:
-            return pagina.kiezen(koppelaar.banken())
+            if not request.query_params.get("lijst"):
+                return pagina.eerst_toevoegen()
+            return pagina.kiezen([b for b in koppelaar.banken() if b not in gekoppeld])
         if naam not in gekoppeld and naam not in koppelaar.banken():
             raise Melding("geen_naam")
         return pagina.bevestigen(naam, naam in gekoppeld)

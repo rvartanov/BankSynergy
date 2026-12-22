@@ -7,7 +7,7 @@ Een agent toont wie hij is met een kort bewijs van MVD voor deze dienst; MVD bep
 dat bewijs krijgt. Bankgegevens staan alleen in het geheugen, nooit op schijf of in het log.
 Zie docs/mcp.md.
 """
-import datetime as dt, logging, os, threading, time
+import collections, datetime as dt, hashlib, logging, os, threading, time
 
 import eb_sync
 import mvd_verify
@@ -50,6 +50,24 @@ def zonder_ibans(tekst):
         else:
             k += 1
     return uit + tekst[klaar:]
+
+
+def kenmerken(acc, data):
+    """Per transactie een vast kenmerk: van het volgnummer van de bank, anders van de inhoud.
+
+    Het transaction_id van Enable Banking telt niet mee, want dat kan per keer anders zijn. Gelijke
+    transacties krijgen een volgnummer, zodat twee dezelfde bedragen op een dag elk een eigen
+    kenmerk hebben."""
+    rekening, geteld, uit = acc.get("iban") or acc.get("name") or "", collections.Counter(), []
+    for t in data:
+        if t.get("entry_reference"):
+            basis = ("ref", t["entry_reference"])
+        else:
+            r = eb_sync.flat("", acc, t)
+            basis = tuple(r[k] for k in ("datum", "bedrag", "valuta", "tegenpartij", "tegenrekening", "omschrijving"))
+        geteld[basis] += 1
+        uit.append(hashlib.sha256(repr((rekening, basis, geteld[basis])).encode()).hexdigest()[:20])
+    return uit
 
 
 # --- bankgegevens ------------------------------------------------------------------------
@@ -177,7 +195,8 @@ class Bank:
                 if not item:
                     continue
                 stand[label] = self.tijdstip(item)
-                alle = [eb_sync.flat(naam, acc, t) for t in item["data"]]
+                alle = [eb_sync.flat(naam, acc, t) | {"kenmerk": k}
+                        for t, k in zip(item["data"], kenmerken(acc, item["data"]))]
                 if van < grens:
                     oudste = min((r["datum"] for r in alle if r["datum"]), default="geen")
                     meldingen.append(f"{label}: banken geven vaak alleen de laatste 90 dagen; "
@@ -188,7 +207,8 @@ class Bank:
                     rij = {"rekening": label, "datum": r["datum"], "bedrag": r["bedrag"], "valuta": r["valuta"],
                            "tegenpartij": zonder_ibans(r["tegenpartij"]),
                            "tegenrekening": kort(r["tegenrekening"]) if r["tegenrekening"] else "",
-                           "omschrijving": zonder_ibans(r["omschrijving"]), "status": r["status"]}
+                           "omschrijving": zonder_ibans(r["omschrijving"]), "status": r["status"],
+                           "kenmerk": r["kenmerk"]}
                     if zoek and zoek.lower() not in f'{rij["tegenpartij"]} {rij["omschrijving"]}'.lower():
                         continue
                     rijen.append(rij)
@@ -259,7 +279,7 @@ def maak_app(bank, hosts, bewijs):
     def transacties(van: str, tot: str | None = None, bank_naam: str | None = None,
                     zoek: str | None = None, vers: bool = False) -> dict:
         """Transacties van 'van' tot en met 'tot' (JJJJ-MM-DD, standaard vandaag). Uitgaven zijn
-        negatief. zoek: woord in tegenpartij of omschrijving. vers: ophalen als de stand ouder is dan 15 minuten;
+        negatief. kenmerk: vast per transactie, om dubbele boekingen te herkennen. zoek: woord in tegenpartij of omschrijving. vers: ophalen als de stand ouder is dan 15 minuten;
         gebruik dat spaarzaam, banken staan vaak maar 4 keer per dag toe."""
         return voer_uit("transacties", bank.transacties, van, tot, bank_naam, zoek, vers)
 

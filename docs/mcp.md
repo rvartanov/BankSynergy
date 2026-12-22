@@ -8,6 +8,8 @@
 | `saldi` | saldo per rekening, eventueel voor één bank |
 | `transacties` | transacties van een periode, met filter op bank en zoekwoord |
 
+Elke transactie heeft een `kenmerk` dat gelijk blijft bij opnieuw ophalen en opnieuw koppelen. Het komt van het volgnummer van de bank (`entry_reference`); geeft de bank dat niet, dan van de inhoud. Een transactie die nog in behandeling is, kan een ander kenmerk krijgen zodra de bank haar definitief boekt; boek daarom alleen op `status` `BOOK`.
+
 ## Hoe vers zijn de gegevens
 
 Veel banken staan zonder aanwezige gebruiker maar 4 keer per dag ophalen toe en geven dan vaak alleen de laatste 90 dagen ([FAQ Enable Banking](https://enablebanking.com/docs/faq/)). Daarom:
@@ -65,6 +67,10 @@ curl -sSf https://bank.example.test/mcp -H "Authorization: Bearer $BEWIJS" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"saldi","arguments":{}}}'
 ```
+
+## Opnieuw koppelen
+
+Na opnieuw koppelen met `eb_sync.py` moet de nieuwe `sessions.json` ook naar `/var/lib/banksynergy/` (zie Installeren). De server leest het bestand bij elk verzoek; herstarten hoeft niet.
 
 ## Bewaking en terugdraaien
 

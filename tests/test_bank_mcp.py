@@ -68,6 +68,22 @@ class TestBank(Basis):
         self.assertIn("naar …1234 BOEK", uit)
         self.assertIn("Testbank …6789", uit)
 
+    def test_kenmerk_is_vast_en_uniek(self):
+        met_ref = tx("2026-12-20", "5.00") | {"entry_reference": "r1", "transaction_id": "wisselt-1"}
+        data = [tx("2026-12-20", "4.00"), tx("2026-12-20", "4.00"), met_ref]
+        self.tx.return_value = data
+        def haal(van):
+            r = self.bank.transacties(van, bank="Testbank")
+            return sorted(t["kenmerk"] for t in r["transacties"])
+        eerst = haal("2026-12-01")
+        self.assertEqual(len(set(eerst)), 3)
+        self.nu += bank_mcp.BEWAAR_SEC  # opnieuw ophalen, na opnieuw koppelen, met andere volgorde
+        nieuw = json.loads(json.dumps(SESSIES))
+        nieuw["Testbank"]["accounts"][0]["uid"] = "uid-geheim-9"
+        eb_sync.save(eb_sync.SESS, nieuw)
+        self.tx.return_value = [met_ref | {"transaction_id": "wisselt-2"}, tx("2026-12-21", "1.00")] + data[:2]
+        self.assertTrue(set(eerst) < set(haal("2026-12-20")))
+
     def test_iban_in_elke_schrijfwijze(self):
         iban = "NL13TEST0123456789"
         g = [iban[i:i + 4] for i in range(0, 18, 4)]

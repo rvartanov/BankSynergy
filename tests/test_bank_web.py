@@ -109,6 +109,18 @@ class TestInloggen(Scherm):
         self.assertIn("€\u00a0100.10", self.doe("GET", "/", headers={"Accept-Language": "en-GB"}).text)
         self.assertEqual(self.saldo.call_count, 2)  # per rekening één keer, ook na opnieuw openen
 
+    def test_saldo_verbergen(self):
+        self.log_in()
+        self.doe("POST", "/saldo", data={"verberg": "1"})
+        pagina = self.doe("GET", "/").text
+        self.assertNotIn("100,10", pagina)
+        self.assertIn("Saldo verborgen", pagina)
+        self.nu += bank_web.SESSIE_SEC + 1  # ook na opnieuw inloggen
+        self.log_in()
+        self.assertNotIn("100,10", self.doe("GET", "/").text)
+        self.doe("POST", "/saldo", data={"verberg": "0"})
+        self.assertIn("100,10", self.doe("GET", "/").text)
+
     def test_koekjes(self):
         antwoord = self.mvd_stap(self.doe("GET", "/"))
         koek = next(k for k in antwoord.headers.get_list("set-cookie") if k.startswith("__Host-bank="))
@@ -150,7 +162,7 @@ class TestInloggen(Scherm):
         self.log_in()
         self.assertEqual(self.doe("GET", "/", headers={"Host": "kwaad.example"}).status_code, 421)
         for origin in (None, "null", "https://ander.example.test", "https://kwaad.example"):
-            for pad in ("/koppelen", "/koppelen/plakken", "/vernieuwen"):
+            for pad in ("/koppelen", "/koppelen/plakken", "/vernieuwen", "/saldo"):
                 self.assertEqual(self.doe("POST", pad, origin=origin, data={"bank": "Testbank"}).status_code, 403)
         self.assertEqual(self.gezien, [])
         self.assertEqual(self.doe("POST", "/koppelen", data={"bank": "x" * 9000}).status_code, 413)

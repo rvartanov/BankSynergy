@@ -19,10 +19,11 @@ Veel banken staan zonder aanwezige gebruiker maar 4 keer per dag ophalen toe en 
 
 ## Veiligheid
 
-- Elke agent heeft een eigen token. Op de server staat alleen een SHA-256-hash (`agents.json` in de state-map). Intrekken werkt direct.
+- Een agent komt binnen met een bewijs van MVD voor `service:banksynergy`, 5 minuten geldig (MVD, ADR 0007). De server controleert handtekening, uitgever, doel en geldigheid met `mvd_verify.py`. Er staan geen wachtwoorden of tokens op de server.
+- Wie erin mag staat op één plek: in MVD, het recht `core.service.use` op `service:banksynergy` bij een rol. Haal je dat weg, dan werkt een al uitgegeven bewijs nog hooguit 5 minuten.
 - Bankgegevens staan alleen in het geheugen. Het log noemt alleen de agent en de tool.
 - Rekeningnummers worden ingekort tot de laatste vier tekens, ook in omschrijvingen.
-- De server luistert alleen op `127.0.0.1` en controleert de Host-header. Zet er een proxy met HTTPS voor die alleen op een privénetwerk bereikbaar is, niet op internet.
+- De server luistert alleen op `127.0.0.1` en controleert de Host-header. Zet er een proxy met HTTPS voor die alleen op een privénetwerk bereikbaar is, of een ingang die alleen het MCP-pad doorgeeft.
 
 ## Installeren (Debian 13, Python 3.13)
 
@@ -35,7 +36,7 @@ python3 -m venv /opt/banksynergy/.venv
 /opt/banksynergy/.venv/bin/pip install --require-hashes --only-binary :all: -r /opt/banksynergy/requirements.lock
 
 install -d -m 755 /etc/banksynergy
-printf 'EB_APP_ID=<application id>\nBANK_MCP_HOST=bank.example.test\n' > /etc/banksynergy/env
+printf 'EB_APP_ID=<application id>\nBANK_MCP_HOST=bank.example.test\nMVD_ISSUER=https://mvd.example.test\n' > /etc/banksynergy/env
 chmod 600 /etc/banksynergy/env
 install -d -m 700 /etc/credstore.encrypted
 systemd-creds encrypt --name=eb-key <sleutel>.pem /etc/credstore.encrypted/banksynergy-eb-key
@@ -51,14 +52,19 @@ Verwijder daarna het losse .pem-bestand; bewaar een kopie in een kluis.
 
 ## Toegang per agent
 
-```bash
-cd /opt/banksynergy
-sudo -u banksynergy EB_STATE_DIR=/var/lib/banksynergy .venv/bin/python bank_mcp.py agent toevoegen cfo
-sudo -u banksynergy EB_STATE_DIR=/var/lib/banksynergy .venv/bin/python bank_mcp.py agent lijst
-sudo -u banksynergy EB_STATE_DIR=/var/lib/banksynergy .venv/bin/python bank_mcp.py agent intrekken cfo
-```
+De beheerder registreert in MVD eenmalig de dienst `banksynergy` en geeft een rol het recht `core.service.use` op `service:banksynergy`. De agent ruilt daarna het eigen MVD-token voor een bewijs en gebruikt dat:
 
-`toevoegen` toont het token één keer. De agent verbindt met `https://<naam>/mcp` en de header `Authorization: Bearer <token>`.
+```bash
+BEWIJS=$(curl -sSf https://mvd.example.test/oidc/token \
+  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:access_token \
+  --data-urlencode audience=service:banksynergy \
+  --data-urlencode subject_token="$MVD_TOKEN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+
+curl -sSf https://bank.example.test/mcp -H "Authorization: Bearer $BEWIJS" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"saldi","arguments":{}}}'
+```
 
 ## Bewaking en terugdraaien
 

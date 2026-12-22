@@ -1,6 +1,6 @@
 # Beheerscherm
 
-Een pagina voor de beheerder, in dezelfde dienst als de MCP-server (`bank_mcp.py`). Je ziet per bank hoe lang de toestemming nog geldt en wat de saldi zijn, en je koppelt een bank in de browser. Alleen lezen: betalen kan niet.
+Een pagina voor de beheerder, in dezelfde dienst als de MCP-server (`bank_mcp.py`). Je ziet per bank hoe lang de toestemming nog geldt en wat de saldi zijn, en je koppelt een bank in de browser. Met "Verberg saldo" laat dit apparaat geen bedragen zien tot je ze weer aanzet. Alleen lezen: betalen kan niet.
 
 ## Veiligheid
 
@@ -29,7 +29,7 @@ Een pagina voor de beheerder, in dezelfde dienst als de MCP-server (`bank_mcp.py
    | `BANK_WEB_MVD` | het adres waar mensen bij MVD inloggen, zoals `https://mvd.example.test` |
    | `EB_REDIRECT_URL` | het terugkeeradres dat bij Enable Banking staat (zie hieronder) |
 
-3. Laat de proxy ook `/`, `/vernieuwen`, `/koppelen`, `/koppelen/*`, `/inloggen/klaar` en `/web/*` door. Herstart de dienst.
+3. Laat de proxy ook `/`, `/vernieuwen`, `/saldo`, `/koppelen`, `/koppelen/*`, `/inloggen/klaar` en `/web/*` door. Herstart de dienst.
 
 ## Terugkeeradres bij Enable Banking
 

@@ -22,7 +22,7 @@ VERS_INGELOGD_SEC = 5 * 60   # koppelen vraagt een passkey die niet ouder is dan
 LEES_SEC = 5 * 60        # met deze ruimte om de pagina te lezen
 MAX_OPEN = 1000          # zoveel openstaande aanvragen onthouden we hooguit
 MAX_FORMULIER = 8192
-SESSIE, START = "__Host-bank", "__Host-bank-start"
+SESSIE, START, VERBORGEN = "__Host-bank", "__Host-bank-start", "__Host-bank-verborgen"
 MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 STIJL = {"tokens.css": "ds/tokens.css", "base.css": "ds/base.css", "semantic.css": "ds/semantic.css",
          "app.css": "app.css"}
@@ -50,6 +50,9 @@ TEKST = {  # sleutel: (Nederlands, Engels)
     "geboekt": ("geboekt", "booked"),
     "beschikbaar": ("beschikbaar", "available"),
     "saldo": ("saldo", "balance"),
+    "verberg": ("Verberg saldo", "Hide balances"),
+    "toon": ("Toon saldo", "Show balances"),
+    "verborgen": ("Saldo verborgen", "Balance hidden"),
     "geen_saldo": ("Geen saldo", "No balance"),
     "opnieuw": ("Opnieuw koppelen", "Link again"),
     "andere": ("Andere bank koppelen", "Link another bank"),
@@ -109,6 +112,10 @@ TEKST = {  # sleutel: (Nederlands, Engels)
 ICOON = {
     "success": '<circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/>',
     "warning": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"/>',
+    "oog": '<path d="M2.1 12.3a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.8 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.8 0"/>'
+           '<circle cx="12" cy="12" r="3"/>',
+    "oog_dicht": '<path d="M10.7 5.1a10.74 10.74 0 0 1 11.2 6.5 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-1.4 2.5M14.1 14.2a3 3 0 '
+                 '0 1-4.2-4.2M17.5 17.5a10.75 10.75 0 0 1-15.4-5.2 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.4-5.1M2 2l20 20"/>',
     "danger": '<path d="M12 16h.01M12 8v4M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 '
               '0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 '
               '1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z"/>',
@@ -358,23 +365,28 @@ class Pagina:
         knop = f'<p><a class="ds-btn" href="/">{self.h("opnieuw_inloggen")}</a></p>' if opnieuw else self.terug()
         return self.heel(self.t("mislukt"), self.melding("danger", [self.t(m.sleutel, **m.waarden)]) + knop, status)
 
-    def overzicht(self, stand, melding):
+    def overzicht(self, stand, melding, verborgen):
         delen = [self.melding(melding[0], [self.t(s, **w) for s, w in melding[1]])] if melding else []
         if stand["bijgewerkt"]:
-            delen.append('<form class="ds-page-tools" method="post" action="/vernieuwen">'
+            icoon, tekst, waarde = ("oog", "toon", "0") if verborgen else ("oog_dicht", "verberg", "1")
+            delen.append('<div class="ds-page-tools">'
                          f'<span class="ds-muted">{self.h("bijgewerkt", tijd=stand["bijgewerkt"])}</span>'
-                         f'<button class="ds-btn">{self.h("vernieuwen")}</button></form>')
+                         '<form method="post" action="/vernieuwen">'
+                         f'<button class="ds-btn">{self.h("vernieuwen")}</button></form>'
+                         '<form method="post" action="/saldo">'
+                         f'<button class="ds-btn" name="verberg" value="{waarde}">{self.icoon(icoon, 20)}{self.h(tekst)}'
+                         '</button></form></div>')
         if stand["meldingen"]:
             delen.append(self.melding("warning", stand["meldingen"]))
-        delen += [self.bank(b) for b in stand["banken"]] or [f'<p>{self.h("geen_bank")}</p>']
+        delen += [self.bank(b, verborgen) for b in stand["banken"]] or [f'<p>{self.h("geen_bank")}</p>']
         delen.append(f'<p><a class="ds-btn" href="/koppelen">{self.h("andere")}</a></p>')
         return self.heel(self.t("banken"), "".join(delen))
 
-    def bank(self, b):
+    def bank(self, b, verborgen):
         dagen = b["dagen"]
         soort, sleutel = (("danger", "verlopen") if dagen < 0 else ("warning", "bijna") if dagen < 30
                           else ("success", "geldig"))
-        rijen = "".join(self.rekening(r) for r in b["rekeningen"])
+        rijen = "".join(self.rekening(r, verborgen) for r in b["rekeningen"])
         return (f'<section class="ds-card bank"><div class="bank-kop"><h2>{e(b["naam"])}</h2>'
                 f'<span class="ds-status ds-status--{soort}">{self.icoon(soort, 16)}{self.h(sleutel, dagen=dagen)}'
                 f'</span></div><ul class="rekeningen">{rijen}</ul>'
@@ -383,8 +395,11 @@ class Pagina:
                 f'href="/koppelen?{e(urllib.parse.urlencode({"bank": b["naam"]}))}">{self.h("opnieuw")}'
                 f'<span class="ds-visually-hidden"> {e(b["naam"])}</span></a></div></section>')
 
-    def rekening(self, r):
+    def rekening(self, r, verborgen):
         rij, soort = kies_saldo(r["saldi"])
+        if rij is not None and verborgen:  # het bedrag gaat dan ook niet naar de browser
+            return (f'<li><span>{e(r["label"])}</span><span class="saldo"><strong aria-hidden="true">••••</strong>'
+                    f'<span class="ds-visually-hidden">{self.h("verborgen")}</span></span></li>')
         if rij is None:
             return f'<li><span>{e(r["label"])}</span><span class="ds-muted">{self.h("geen_saldo")}</span></li>'
         op = f' {datum(rij["datum"])}' if rij["datum"] else ""
@@ -487,9 +502,18 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
             return await anyio.to_thread.run_sync(werk, limiter=draden)
         return route
 
-    def overzicht(_request, pagina, sessie, _formulier):
+    def overzicht(request, pagina, sessie, _formulier):
         melding, sessie.melding = sessie.melding, None
-        return pagina.overzicht(bank.overzicht(), melding)
+        return pagina.overzicht(bank.overzicht(), melding, request.cookies.get(VERBORGEN) == "1")
+
+    def saldo(_request, _pagina, _sessie, formulier):
+        """De keuze blijft op dit apparaat bewaard, ook na opnieuw inloggen."""
+        antwoord = ga("/")
+        if formulier.get("verberg") == "1":
+            antwoord.set_cookie(VERBORGEN, "1", max_age=365 * 86400, secure=True, httponly=True, samesite="lax")
+        else:
+            antwoord.delete_cookie(VERBORGEN, secure=True, httponly=True, samesite="lax")
+        return antwoord
 
     def vernieuwen(_request, _pagina, _sessie, _formulier):
         bank.saldi(vers=True)
@@ -545,6 +569,7 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
     return [
         Route("/", scherm(overzicht), methods=["GET"]),
         Route("/vernieuwen", scherm(vernieuwen), methods=["POST"]),
+        Route("/saldo", scherm(saldo), methods=["POST"]),
         Route("/koppelen", scherm(koppelen, vers=True), methods=["GET"]),
         Route("/koppelen", scherm(naar_de_bank, vers=True), methods=["POST"]),
         Route("/koppelen/terug", scherm(terug_van_bank), methods=["GET"]),

@@ -2,6 +2,7 @@
 
 ## Niet uitgebracht
 
+- Beheerscherm: knop om de saldi te verbergen. De keuze blijft op het apparaat bewaard.
 - Beheerscherm (`bank_web.py`): saldi en geldigheid per bank, en banken (opnieuw) koppelen in de browser. Inloggen gaat met de passkey van MVD. Staat uit tot `BANK_WEB_CLIENT` is gezet. Zie `docs/scherm.md`.
 - Alleen-lezen MCP-server `bank_mcp.py` met de tools `rekeningen`, `saldi` en `transacties`, en toegang per agent met een bewijs van MVD. Zie `docs/mcp.md`.
 - Elke transactie in de MCP-server heeft een vast `kenmerk`, om dubbele boekingen te herkennen.

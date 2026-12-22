@@ -70,13 +70,15 @@ class TestBank(Basis):
         iban = "NL13TEST0123456789"
         g = [iban[i:i + 4] for i in range(0, 18, 4)]
         for vorm in (iban, iban.lower(), "IBAN" + iban, "ref_" + iban + "X", "-".join(g), ".".join(g),
-                     "\u00a0".join(g), "  ".join(g), iban[:8] + " " + iban[8:]):
+                     "\u00a0".join(g), "  ".join(g), iban[:8] + " " + iban[8:], "NL 13" + iban[4:], "\t".join(g), "\u2009".join(g), ": ".join(g)):
             with self.subTest(vorm):
                 uit = bank_mcp.zonder_ibans(f"van {vorm} december")
                 self.assertIn("…6789", uit)
                 self.assertNotIn("0123", uit)
                 self.assertTrue(uit.startswith("van ") and uit.endswith(" december"), uit)
-        for gewoon in ("factuur AB12 van 12 december 2026", "pas12 Utrecht", ""):
+        self.assertEqual(bank_mcp.zonder_ibans(f"{iban} factuur 723940 termijn {iban}"),
+                         "…6789 factuur 723940 termijn …6789")
+        for gewoon in ("factuur AB12 van 12 december 2026", "pas12 Utrecht", "Kenmerk REF87455328 termijn huur 1537", ""):
             self.assertEqual(bank_mcp.zonder_ibans(gewoon), gewoon)
 
     def test_vers_en_fouten_belasten_de_bank_niet(self):
@@ -138,6 +140,15 @@ class TestBank(Basis):
         self.assertIn("2026-10-02", r["meldingen"][0])
         self.bank.transacties("2024-01-01", bank="Testbank")
         self.assertEqual(self.tx.call_count, 2)  # tweede keer uit het geheugen
+
+    def test_geweigerde_begindatum_gebruikt_verse_stand(self):
+        self.bank.transacties("2026-12-01", bank="Testbank")
+        self.tx.side_effect = eb_sync.ApiFout(422, "WRONG_TRANSACTIONS_PERIOD", "x")
+        for van in ("2026-01-01", "2025-01-01"):
+            r = self.bank.transacties(van, bank="Testbank")
+            self.assertEqual(r["aantal"], 3)
+            self.assertIn("oudste ontvangen", r["meldingen"][0])
+        self.assertEqual(self.tx.call_count, 2)
 
     def test_te_veel_regels_wordt_gemeld(self):
         with mock.patch.object(bank_mcp, "MAX_REGELS", 2):

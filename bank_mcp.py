@@ -19,8 +19,12 @@ WACHT_SEC = 5 * 60      # na een fout bij de bank even niet opnieuw proberen
 WACHT_VOL_SEC = 3600    # en langer als de bank zegt dat de daglimiet op is
 MAX_REGELS = 1000
 AGENT_NAAM = re.compile(r"[a-z][a-z0-9-]{0,31}")
-IBAN_BEGIN = re.compile(r"[A-Z]{2}\d{2}", re.I)
-TUSSEN = " .-_/\u00a0\u202f"  # tekens die mensen en banken binnen een IBAN zetten
+# lengte van een IBAN per land (SEPA en een paar landen daarbuiten)
+IBAN_LENGTE = {land: int(n) for n, landen in {
+    "15": "NO", "16": "BE", "18": "DK FI FO GL NL", "19": "MK SI", "20": "AT BA EE KZ LT LU XK",
+    "21": "CH HR LI LV", "22": "BG DE GB GE IE ME RS VA", "23": "AE GI IL", "24": "AD CZ ES MD PK RO SA SE SK",
+    "25": "PT", "26": "IS TR", "27": "FR GR IT MC SM", "28": "AL AZ CY HU LB PL", "29": "BR QA UA", "31": "MT",
+}.items() for land in landen.split()}
 log = logging.getLogger("bank_mcp")
 
 
@@ -32,32 +36,20 @@ def kort(iban):
     return "…" + iban.replace(" ", "")[-4:]
 
 
-def iban_einde(tekst, begin):
-    """Positie na de langste geldige IBAN (controlegetal klopt) vanaf begin, of None."""
-    tekens, einde = "", None
-    for i in range(begin, len(tekst)):
-        c = tekst[i].upper()
-        if c in TUSSEN:
-            continue
-        if not (c.isascii() and c.isalnum()) or len(tekens) == 34:
-            break
-        tekens += c
-        if len(tekens) >= 15:
-            getal = "".join(str(int(x, 36)) for x in tekens[4:] + tekens[:4])
-            if int(getal) % 97 == 1:
-                einde = i + 1
-    return einde
-
-
 def zonder_ibans(tekst):
-    uit, klaar, zoek = "", 0, 0
-    while m := IBAN_BEGIN.search(tekst, zoek):
-        einde = iban_einde(tekst, m.start())
-        if einde:
-            uit += tekst[klaar:m.start()] + "…" + re.sub(r"[\W_]", "", tekst[m.start():einde])[-4:]
-            klaar = zoek = einde
+    """Kort elke IBAN met een kloppend controlegetal in, hoe hij ook geschreven is."""
+    pos = [i for i, c in enumerate(tekst) if c.isascii() and c.isalnum()]
+    kaal = "".join(tekst[i] for i in pos).upper()
+    uit, klaar, k = "", 0, 0
+    while k < len(kaal):
+        iban = kaal[k:k + IBAN_LENGTE.get(kaal[k:k + 2], 0)]
+        if (len(iban) >= 15 and len(iban) == IBAN_LENGTE[iban[:2]] and iban[2:4].isdigit()
+                and int("".join(str(int(c, 36)) for c in iban[4:] + iban[:4])) % 97 == 1):
+            uit += tekst[klaar:pos[k]] + "…" + iban[-4:]
+            k += len(iban)
+            klaar = pos[k - 1] + 1
         else:
-            zoek = m.start() + 1
+            k += 1
     return uit + tekst[klaar:]
 
 
@@ -102,8 +94,12 @@ def agent_bij_token(token):
 
 # --- bankgegevens ------------------------------------------------------------------------
 
+def limiet_op(fout):
+    return fout.code == "ASPSP_RATE_LIMIT_EXCEEDED" or fout.status == 429
+
+
 def uitleg(fout):
-    if fout.code == "ASPSP_RATE_LIMIT_EXCEEDED" or fout.status == 429:
+    if limiet_op(fout):
         return "de bank staat nu geen nieuwe verzoeken toe, probeer het over 6 uur opnieuw"
     if fout.code == "EXPIRED_SESSION" or fout.status == 401:
         return "de toestemming is verlopen of ingetrokken, de beheerder moet opnieuw koppelen"
@@ -163,11 +159,14 @@ class Bank:
                 data = haal(van)
             except eb_sync.ApiFout as e:
                 # Sommige banken weigeren een oudere begindatum in plaats van minder te geven.
-                if soort != "transacties" or van >= grens or e.status not in (400, 422):
+                if soort != "transacties" or van >= grens or e.status not in (400, 422) or limiet_op(e):
                     raise
+                if oud and oud["van"] <= grens and self.klok() - oud["tijd"] < BEWAAR_SEC:
+                    oud["ingekort"] = True
+                    return oud, None
                 data, ingekort = haal(grens), True
         except eb_sync.ApiFout as e:
-            self.wacht[sleutel] = (self.klok() + (WACHT_VOL_SEC if e.status == 429 else WACHT_SEC), uitleg(e))
+            self.wacht[sleutel] = (self.klok() + (WACHT_VOL_SEC if limiet_op(e) else WACHT_SEC), uitleg(e))
             return vorige_stand(uitleg(e))
         self.wacht.pop(sleutel, None)
         self.geheugen[sleutel] = nieuw = {"tijd": self.klok(), "van": van, "data": data, "ingekort": ingekort}

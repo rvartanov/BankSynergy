@@ -78,7 +78,10 @@ def call(conf, method, path, body=None, params=None):
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        tekst = e.read().decode(errors="replace")
+        try:
+            tekst = e.read().decode(errors="replace")
+        except (OSError, http.client.HTTPException):
+            tekst = ""
         try:
             code = str(json.loads(tekst).get("error") or "")
         except (ValueError, AttributeError):

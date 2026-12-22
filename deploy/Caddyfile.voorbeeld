@@ -1,0 +1,4 @@
+# Zet dit in de Caddyfile van de server. Houd het adres op een privénetwerk, zoals een VPN.
+bank.example.test {
+	reverse_proxy 127.0.0.1:8768
+}

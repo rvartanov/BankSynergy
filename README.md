@@ -1,72 +1,51 @@
-# coo-bank-sync
+# BankSynergy
 
-Haalt banktransacties en saldi op via [Enable Banking](https://enablebanking.com) (PSD2, alleen-lezen) en schrijft ze naar CSV en JSON. Bedoeld als invoer voor een persoonlijk huishoudboek dat door een Claude-sessie wordt bijgehouden.
+Je banksaldi en transacties op één plek, op je eigen computer of server. Alleen lezen: betalen kan er niet mee.
 
-- Eén bestand, `eb_sync.py`, alleen Python-standaardbibliotheek. Ondertekenen gaat via de `openssl`-opdracht.
-- Optioneel: `bank_mcp.py`, een alleen-lezen MCP-server waarmee een agent saldi en transacties kan opvragen. Zie [docs/mcp.md](docs/mcp.md). Het beheerscherm staat in [docs/scherm.md](docs/scherm.md).
-- Gebruikt Enable Banking in **restricted mode**: gratis, alleen voor eigen rekeningen die in het Control Panel aan de applicatie zijn gekoppeld, niet-commercieel gebruik.
-- Kan geen betalingen doen: alleen de endpoints `/aspsps`, `/auth`, `/sessions`, `/accounts/{uid}/transactions` en `/accounts/{uid}/balances` worden gebruikt.
+- **Scherm** in de browser: saldi per bank, hoe lang de toestemming nog geldt, en banken koppelen. Inloggen gaat met een passkey. Met "Verberg saldo" zet je de bedragen uit beeld.
+- **Voor AI-agents**: een MCP-server waarmee een agent met een eigen sleutel saldi en transacties leest.
+- **Voor je administratie**: transacties naar CSV en JSON met één opdracht.
 
-## Wat waar staat
+De banken bereik je via [Enable Banking](https://enablebanking.com), een vergunde dienst voor de Europese bankregels (PSD2). Je maakt daar een eigen account; er zit geen andere partij tussen.
 
-| Wat | Waar | In deze repo? |
-| --- | --- | --- |
-| Code, tests, documentatie | deze repo | ja |
-| Application ID | `EB_APP_ID` (cloud) of `~/.cfo-enablebanking/config.json` (lokaal) | nee |
-| Privésleutel (.pem) | `EB_PRIVATE_KEY` (cloud, PEM-inhoud, regeleinden mogen als `\n`) of pad in `config.json` (lokaal) | **nooit** |
-| Koppelingen (session_id, account-uid's, geldig tot) | `$EB_STATE_DIR/sessions.json` (standaard `~/.cfo-enablebanking`) | **nooit** |
-| Opgehaalde transacties | map van `fetch --out` | **nooit** |
+## Beginnen
 
-`.gitignore` sluit `*.pem`, `*.csv`, `*.json` en de state-map uit. Een session_id is alleen bruikbaar in combinatie met de privésleutel.
+1. [Maak een Enable Banking-applicatie](docs/enable-banking.md) en koppel daar je rekeningen.
+2. [Installeer BankSynergy](docs/installeren.md) op je eigen computer of op een server.
+3. Open het scherm, voeg je passkey toe en koppel je bank.
 
-## Eenmalig: Enable Banking-applicatie
+Nodig: Linux of macOS, Python 3.13 en de opdracht `openssl`. Windows wordt niet ondersteund.
 
-1. Account op enablebanking.com, Control Panel, API Applications, nieuwe applicatie, omgeving **Production**.
-2. Redirect-URL: `https://localhost:8765/callback` (die pagina hoeft niet te bestaan; de code staat in de adresregel).
-3. Het .pem-bestand dat de browser downloadt is de privésleutel. Noteer het Application ID.
-4. "Activate by linking accounts": koppel de eigen rekeningen. De applicatie staat dan in restricted mode.
+## Documentatie
 
-## Gebruik in de cloud (Claude-cloudomgeving)
+| Pagina | Wat |
+|---|---|
+| [Enable Banking](docs/enable-banking.md) | account en applicatie maken, rekeningen koppelen, sleutel bewaren |
+| [Installeren](docs/installeren.md) | op je computer of op een server, instellingen, bijwerken, back-up, verwijderen |
+| [Het scherm](docs/scherm.md) | inloggen, banken koppelen, veiligheid |
+| [Agents](docs/mcp.md) | een agent toegang geven, tools, hoe vers de gegevens zijn |
+| [Opdrachtregel](docs/opdrachtregel.md) | koppelen en ophalen zonder scherm, naar CSV en JSON |
+| [Inloggen via MVD](docs/mvd.md) | alleen als je al MegaVibe Dashboard gebruikt |
 
-Omgeving met netwerktoegang tot `api.enablebanking.com` en deze variabelen, door de beheerder zelf ingevuld in de omgevingsinstellingen:
+## Veiligheid in het kort
 
-- `EB_APP_ID`: Application ID
-- `EB_PRIVATE_KEY`: inhoud van het .pem-bestand
-- `EB_STATE_DIR`: een map die tussen sessies blijft bestaan (bijv. de gedeelde projectmap), want cloudcontainers zijn tijdelijk
+- Je bankwachtwoord geef je alleen bij je bank. BankSynergy krijgt het nooit te zien.
+- Saldi en transacties staan alleen in het geheugen, niet op schijf en niet in het log. Alleen `eb_sync.py fetch` schrijft bestanden, omdat je daar zelf om vraagt.
+- Op schijf staan je Enable Banking-sleutel, de koppelingen en wie erin mag. Houd die map privé en zet hem nooit in Git.
+- Zet het scherm niet open op internet. Gebruik het op je eigen computer of op een privénetwerk, zoals een VPN.
 
-Koppelen (per bank, elke ~180 dagen opnieuw):
+Een beveiligingsprobleem gevonden? Open een issue zonder details en vraag om contact. Zet er nooit eigen gegevens in.
 
-```bash
-python3 eb_sync.py banks                         # exacte banknamen (N26 eventueel met --country DE)
-python3 eb_sync.py link-start --bank "ING"       # print de bank-URL
-# de beheerder opent de URL, keurt goed in de bank-app, en geeft de terug-URL (localhost?code=...&state=...)
-python3 eb_sync.py link-finish --url "<terug-URL>"
-```
-
-De code in de terug-URL is eenmalig, verloopt binnen minuten en werkt alleen met de privésleutel.
-
-Ophalen:
+## Meewerken
 
 ```bash
-python3 eb_sync.py status
-python3 eb_sync.py fetch --from 2026-12-01 --out /pad/naar/uitvoer
+python3 -m venv .venv
+.venv/bin/pip install --require-hashes --only-binary :all: -r requirements.lock
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
-Uitvoer per run: `bank-transacties-<datum>.csv` (bank, rekening, datum, bedrag, valuta, tegenpartij, tegenrekening, omschrijving, status, id), `bank-saldi-<datum>.csv` en `bank-ruw-<datum>.json` (ruwe API-antwoorden).
+De tests gebruiken geen netwerk en alleen verzonnen gegevens. Wijzigingen gaan via een branch en een pull request. Pakketten bijwerken: `uv pip compile requirements.txt -o requirements.lock --upgrade --generate-hashes --no-header --python-version 3.13 --exclude-newer <datum van een week geleden>`.
 
-## Gebruik lokaal (eigen computer)
+## Licentie
 
-```bash
-python3 eb_sync.py setup --app-id <APPLICATION_ID> --key ~/pad/naar/sleutel.pem
-python3 eb_sync.py link --bank "ING"     # interactief: opent de browser en vraagt om de terug-URL
-python3 eb_sync.py fetch
-```
-
-## Onderhoud
-
-- Tests (offline, met een tijdelijke testsleutel): eerst `pip install --require-hashes -r requirements.lock` in een venv, dan `python3 -m unittest discover -s tests -v`. CI draait ze bij elke push en PR.
-- `requirements.lock` bijwerken: `uv pip compile requirements.txt -o requirements.lock --generate-hashes --no-header --python-version 3.13 --exclude-newer <datum van een week geleden>`.
-- Toestemming verloopt per bank (meestal 180 dagen; `status` toont de resterende dagen). Daarna opnieuw `link-start`/`link-finish`.
-- Bekende beperkingen: creditcards van ABN AMRO (ICS) zitten niet in de PSD2-koppeling. Banken kunnen sessies eerder intrekken; `fetch` geeft dan een fout met de HTTP-status.
-- API-documentatie: https://enablebanking.com/docs/api/reference/
-- Wijzigingen via een branch en pull request.
+[MIT](LICENSE). Overgenomen onderdelen staan in [LICENSES-THIRD-PARTY.md](LICENSES-THIRD-PARTY.md).

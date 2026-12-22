@@ -3,11 +3,11 @@
 
   python3 bank_mcp.py       # start de server (standaard 127.0.0.1:8768)
 
-Een agent toont wie hij is met een kort bewijs van MVD voor deze dienst; MVD bepaalt welke rol
-dat bewijs krijgt. Bankgegevens staan alleen in het geheugen, nooit op schijf of in het log.
-Zie docs/mcp.md.
+Een agent komt binnen met een eigen sleutel (eigen_toegang.py), of met een kort bewijs van MVD
+als MVD_ISSUER is gezet. Bankgegevens staan alleen in het geheugen, nooit op schijf of in het log.
+Zie docs/mcp.md en docs/installeren.md.
 """
-import collections, datetime as dt, hashlib, logging, os, threading, time
+import collections, datetime as dt, hashlib, logging, os, threading, time, urllib.parse
 
 import eb_sync
 import mvd_verify
@@ -245,7 +245,7 @@ class Bank:
 # --- MCP ---------------------------------------------------------------------------------
 
 def maak_app(bank, hosts, bewijs, extra=()):
-    """bewijs: de mvd_verify.Verifier die de token van een agent controleert. extra: routes van het beheerscherm."""
+    """bewijs: de Verifier die de token van een agent controleert. extra: routes van het beheerscherm."""
     import anyio.to_thread
     from mcp.server.auth.middleware.auth_context import get_access_token
     from mcp.server.auth.provider import AccessToken
@@ -323,34 +323,56 @@ def maak_app(bank, hosts, bewijs, extra=()):
     return app
 
 
-def beheerscherm(bank):
-    """De routes van het scherm, of geen als het niet is ingesteld (docs/scherm.md)."""
+def met_mvd(bank, mvd):
+    """Agents en beheerder bewijzen bij MVD wie ze zijn. Het scherm staat uit tot BANK_WEB_CLIENT is gezet."""
+    bewijs = mvd_verify.Verifier(mvd, os.environ.get("MVD_AUDIENCE", "service:banksynergy"),
+                                 mvd_verify.KeySet(mvd + "/oidc/jwks"))
     if not os.environ.get("BANK_WEB_CLIENT"):
-        return []
+        return bewijs, []
     import bank_web
-    basis, mvd = (os.environ.get(naam, "").rstrip("/") for naam in ("BANK_WEB_URL", "BANK_WEB_MVD"))
-    if not basis.startswith("https://") or not mvd.startswith("https://"):
+    basis, mensen = (os.environ.get(naam, "").rstrip("/") for naam in ("BANK_WEB_URL", "BANK_WEB_MVD"))
+    if not basis.startswith("https://") or not mensen.startswith("https://"):
         raise SystemExit("Zet BANK_WEB_URL en BANK_WEB_MVD op een adres met https://.")
-    inlog = bank_web.Inlog(mvd, os.environ["BANK_WEB_CLIENT"], basis + "/inloggen/klaar",
-                           mvd_verify.KeySet(mvd + "/oidc/jwks"))
-    return bank_web.maak_routes(bank, basis, inlog, os.environ.get("EB_REDIRECT_URL", eb_sync.REDIRECT))
+    inlog = bank_web.Inlog(mensen, os.environ["BANK_WEB_CLIENT"], basis + "/inloggen/klaar",
+                           mvd_verify.KeySet(mensen + "/oidc/jwks"))
+    return bewijs, bank_web.maak_routes(bank, basis, inlog, os.environ.get("EB_REDIRECT_URL", eb_sync.REDIRECT))
+
+
+def zelfstandig(bank, basis):
+    """Zonder MVD: een eigen passkey voor de beheerder en een eigen sleutel per agent."""
+    import bank_web
+    import eigen_toegang
+    adres = urllib.parse.urlsplit(basis)
+    # Alleen hier mag het zonder https: het verkeer blijft op deze computer.
+    if adres.path or adres.query or not (adres.scheme == "https" or adres.scheme == "http" and adres.hostname == "localhost"):
+        raise SystemExit("Zet BANK_WEB_URL op een adres met https:// en zonder pad, of op http://localhost:<poort>.")
+    terug = basis + "/koppelen/terug" if adres.scheme == "https" else eb_sync.REDIRECT
+    toegang = eigen_toegang.Toegang()
+    inlog = eigen_toegang.PasskeyInlog(toegang, basis)
+    return (eigen_toegang.Agents(toegang, basis),
+            bank_web.maak_routes(bank, basis, inlog, os.environ.get("EB_REDIRECT_URL", terug)))
 
 
 def main():
     import uvicorn
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s %(message)s")
     log.setLevel(logging.INFO)
-    mvd = os.environ.get("MVD_ISSUER", "").rstrip("/")
-    if not mvd:
-        raise SystemExit("Zet MVD_ISSUER op het adres van MVD waar agents hun bewijs halen.")
-    bewijs = mvd_verify.Verifier(mvd, os.environ.get("MVD_AUDIENCE", "service:banksynergy"),
-                                 mvd_verify.KeySet(mvd + "/oidc/jwks"))
     poort = int(os.environ.get("BANK_MCP_PORT", "8768"))
     hosts = [f"127.0.0.1:{poort}", f"localhost:{poort}"]
     if os.environ.get("BANK_MCP_HOST"):  # de naam waaronder de proxy de server aanbiedt
         hosts.append(os.environ["BANK_MCP_HOST"])
     bank = Bank(eb_sync.need_conf())
-    uvicorn.run(maak_app(bank, hosts, bewijs, beheerscherm(bank)), host="127.0.0.1", port=poort,
+    mvd = os.environ.get("MVD_ISSUER", "").rstrip("/")
+    if mvd:
+        bewijs, scherm = met_mvd(bank, mvd)
+    elif any(os.environ.get(naam) for naam in ("BANK_WEB_CLIENT", "BANK_WEB_MVD", "MVD_AUDIENCE")):
+        raise SystemExit("Zet MVD_ISSUER, of haal de andere instellingen van MVD weg (docs/mvd.md).")
+    else:
+        basis = os.environ.get("BANK_WEB_URL", f"http://localhost:{poort}").rstrip("/").lower()
+        hosts.append(urllib.parse.urlsplit(basis).netloc)
+        bewijs, scherm = zelfstandig(bank, basis)
+        log.info("zonder MVD, scherm op %s", basis)
+    uvicorn.run(maak_app(bank, hosts, bewijs, scherm), host="127.0.0.1", port=poort,
                 access_log=False, log_level="warning")
 
 

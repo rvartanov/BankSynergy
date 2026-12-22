@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enable Banking -> transacties ophalen (alleen-lezen) voor een persoonlijk huishoudboek.
+"""Enable Banking: banken koppelen en transacties ophalen, alleen lezen.
 
 Geen extra pakketten nodig: ondertekenen gaat via de `openssl`-opdracht.
 
@@ -11,7 +11,7 @@ Per bank (elke ~180 dagen opnieuw):
   python3 eb_sync.py link --bank "ABN AMRO"
   python3 eb_sync.py link --bank "N26"
 Ophalen (zo vaak als je wilt):
-  python3 eb_sync.py fetch --from 2026-12-01 --out ~/Desktop/CFO-bank
+  python3 eb_sync.py fetch --from 2026-12-01 --out bank-uitvoer
 Status:
   python3 eb_sync.py status
 Cloud (EB_APP_ID, EB_PRIVATE_KEY en EB_STATE_DIR als omgevingsvariabelen):
@@ -23,7 +23,7 @@ import argparse, base64, csv, datetime as dt, http.client, json, os, subprocess,
 import urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 
 API = "https://api.enablebanking.com"
-HOME = os.path.expanduser(os.environ.get("EB_STATE_DIR", "~/.cfo-enablebanking"))
+HOME = os.path.expanduser(os.environ.get("EB_STATE_DIR", "~/.banksynergy"))
 CONF = os.path.join(HOME, "config.json")
 SESS = os.path.join(HOME, "sessions.json")
 REDIRECT = "https://localhost:8765/callback"
@@ -106,7 +106,7 @@ def need_conf():
         return {"app_id": os.environ["EB_APP_ID"].strip(), "key": os.environ["EB_PRIVATE_KEY_FILE"]}
     conf = load(CONF, None)
     if not conf:
-        raise SystemExit("Eerst: python3 eb_sync.py setup --app-id ... --key ...")
+        raise SystemExit("Eerst: python3 eb_sync.py setup --app-id ... --key ... (zie docs/enable-banking.md)")
     return conf
 
 
@@ -297,8 +297,9 @@ def main(argv=None):
     s = sub.add_parser("status", help="geldigheid van de koppelingen")
     s.set_defaults(f=cmd_status)
     s = sub.add_parser("fetch", help="transacties en saldi ophalen naar CSV/JSON")
-    s.add_argument("--from", dest="date_from", default="2026-12-01")
-    s.add_argument("--out", default="~/Desktop/CFO-bank"); s.set_defaults(f=cmd_fetch)
+    s.add_argument("--from", dest="date_from", default=(dt.date.today() - dt.timedelta(days=89)).isoformat(),
+                   help="eerste dag, JJJJ-MM-DD; standaard 89 dagen terug")
+    s.add_argument("--out", default="bank-uitvoer", help="map voor de CSV- en JSON-bestanden"); s.set_defaults(f=cmd_fetch)
     a = p.parse_args(argv)
     try:
         a.f(a)

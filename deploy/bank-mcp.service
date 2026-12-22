@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 User=banksynergy
 Group=banksynergy
-# EB_APP_ID, MVD_ISSUER en BANK_MCP_HOST (de naam waaronder de proxy de server aanbiedt)
+# De instellingen, zie docs/installeren.md (of docs/mvd.md voor inloggen via MVD)
 EnvironmentFile=/etc/banksynergy/env
 Environment=EB_STATE_DIR=/var/lib/banksynergy
 Environment=EB_PRIVATE_KEY_FILE=%d/eb-key

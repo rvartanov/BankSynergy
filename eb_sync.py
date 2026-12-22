@@ -52,9 +52,11 @@ def load(path, default):
 def save(path, data):
     os.makedirs(HOME, mode=0o700, exist_ok=True)
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        os.chmod(tmp, 0o600)  # ook als het bestand er nog stond
         json.dump(data, f, indent=2, ensure_ascii=False)
-    os.chmod(tmp, 0o600)
+        f.flush()
+        os.fsync(f.fileno())  # anders kan een stroomstoring een leeg bestand achterlaten
     os.replace(tmp, path)
 
 

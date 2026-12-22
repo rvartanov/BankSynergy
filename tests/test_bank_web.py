@@ -11,6 +11,7 @@ import bank_mcp  # noqa: E402
 import bank_web  # noqa: E402
 import eb_sync  # noqa: E402
 import mvd_verify  # noqa: E402
+import toegang  # noqa: E402
 
 BASIS, PERSONEN, CLIENT = "https://bank.example.test", "https://mvd.example.test", "client-1"
 TERUG = BASIS + "/koppelen/terug"
@@ -168,9 +169,22 @@ class TestInloggen(Scherm):
         self.assertEqual(self.doe("POST", "/koppelen", data={"bank": "x" * 9000}).status_code, 413)
 
     def test_onthoudt_begrensd(self):
-        for _ in range(bank_web.MAX_OPEN + 5):
+        for _ in range(toegang.MAX_OPEN + 5):
             self.inlog.begin("/", False)
-        self.assertEqual(len(self.inlog.open.items), bank_web.MAX_OPEN)
+        self.assertEqual(len(self.inlog.open.items), toegang.MAX_OPEN)
+
+
+class TestMvdToegang(Scherm):
+    def test_pagina_verwijst_naar_mvd(self):
+        self.assertEqual(self.doe("GET", "/toegang").status_code, 303)
+        toegang.Toegang(lambda: self.nu).gezien("boekhouder <b>")
+        self.log_in("/toegang")
+        pagina = self.doe("GET", "/toegang").text
+        for tekst in (f'href="{PERSONEN}/#/roles"', "boekhouder &lt;b&gt;", "ingelogd"):
+            self.assertIn(tekst, pagina)
+        self.assertNotIn('name="doe"', pagina)
+        for pad in ("/toegang", "/passkey", "/uitloggen"):  # hier is geen tweede administratie
+            self.assertIn(self.doe("POST", pad).status_code, (404, 405))
 
 
 class TestKoppelen(Scherm):

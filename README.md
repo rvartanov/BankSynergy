@@ -2,8 +2,8 @@
 
 Je banksaldi en transacties op één plek, op je eigen computer of server. Alleen lezen: betalen kan er niet mee.
 
-- **Scherm** in de browser: saldi per bank, hoe lang de toestemming nog geldt, en banken koppelen. Inloggen gaat met een passkey. Met "Verberg saldo" zet je de bedragen uit beeld.
-- **Voor AI-agents**: een MCP-server waarmee een agent met een eigen sleutel saldi en transacties leest.
+- **Scherm** in de browser: saldi per bank, hoe lang de toestemming nog geldt, banken koppelen en regelen wie erin mag. Inloggen gaat met een passkey. Met "Verberg saldo" zet je de bedragen uit beeld.
+- **Voor AI-agents**: een MCP-server waarmee een agent met eigen rechten saldi en transacties leest, via OAuth of een sleutel.
 - **Voor je administratie**: transacties naar CSV en JSON met één opdracht.
 
 De banken bereik je via [Enable Banking](https://enablebanking.com), een vergunde dienst voor de Europese bankregels (PSD2). Je maakt daar een eigen account; er zit geen andere partij tussen.
@@ -23,6 +23,7 @@ Nodig: Linux of macOS, Python 3.13 en de opdracht `openssl`. Windows wordt niet 
 | [Enable Banking](docs/enable-banking.md) | account en applicatie maken, rekeningen koppelen, sleutel bewaren |
 | [Installeren](docs/installeren.md) | op je computer of op een server, instellingen, bijwerken, back-up, verwijderen |
 | [Het scherm](docs/scherm.md) | inloggen, banken koppelen, veiligheid |
+| [Toegang](docs/toegang.md) | personen, passkeys, sessies, agents en het logboek |
 | [Agents](docs/mcp.md) | een agent toegang geven, tools, hoe vers de gegevens zijn |
 | [Opdrachtregel](docs/opdrachtregel.md) | koppelen en ophalen zonder scherm, naar CSV en JSON |
 | [Inloggen via MVD](docs/mvd.md) | alleen als je al MegaVibe Dashboard gebruikt |

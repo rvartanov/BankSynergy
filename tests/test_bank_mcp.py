@@ -209,12 +209,12 @@ class TestServer(Basis):
         self.mvd = NepMvd()
 
     @contextlib.contextmanager
-    def draait(self):
+    def draait(self, **meer):
         import uvicorn
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             poort = s.getsockname()[1]
-        srv = uvicorn.Server(uvicorn.Config(bank_mcp.maak_app(self.bank, [f"127.0.0.1:{poort}"], self.mvd.verifier),
+        srv = uvicorn.Server(uvicorn.Config(bank_mcp.maak_app(self.bank, [f"127.0.0.1:{poort}"], self.mvd.verifier, **meer),
                                             host="127.0.0.1", port=poort, log_level="error"))
         t = threading.Thread(target=srv.run)
         t.start()
@@ -236,6 +236,18 @@ class TestServer(Basis):
             h["Host"] = host
         return httpx2.post(url + "/mcp", headers=h,
                            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code
+
+    def test_lezen_gaat_door_als_laatst_gezien_mislukt(self):
+        from mcp.client.client import Client
+        from mcp.client.streamable_http import streamable_http_client
+        import httpx2
+
+        async def vraag(url):
+            http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {self.mvd.token()}"})
+            async with http, Client(streamable_http_client(url + "/mcp", http_client=http)) as c:
+                return await c.call_tool("saldi", {})
+        with self.draait(gezien=mock.Mock(side_effect=ValueError)) as url:
+            self.assertFalse(asyncio.run(vraag(url)).is_error)
 
     def test_toegang_en_tools(self):
         import httpx2

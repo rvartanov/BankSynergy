@@ -1,0 +1,43 @@
+[Unit]
+Description=BankSynergy: alleen-lezen MCP-server voor bankgegevens
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=banksynergy
+Group=banksynergy
+# EB_APP_ID en BANK_MCP_HOST (de naam waaronder de proxy de server aanbiedt)
+EnvironmentFile=/etc/banksynergy/env
+Environment=EB_STATE_DIR=/var/lib/banksynergy
+Environment=EB_PRIVATE_KEY_FILE=%d/eb-key
+LoadCredentialEncrypted=eb-key:/etc/credstore.encrypted/banksynergy-eb-key
+StateDirectory=banksynergy
+StateDirectoryMode=0700
+WorkingDirectory=/opt/banksynergy
+ExecStart=/opt/banksynergy/.venv/bin/python bank_mcp.py serve
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

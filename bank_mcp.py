@@ -218,8 +218,10 @@ def maak_app(bank, hosts, bewijs):
         async def verify_token(self, token):
             try:
                 agent = await anyio.to_thread.run_sync(bewijs.verify, token)
-            except (mvd_verify.InvalidToken, mvd_verify.Unavailable) as e:
-                log.warning("toegang geweigerd: %s", e)
+            except mvd_verify.InvalidToken:  # niet loggen: iedereen van buiten kan dit veroorzaken
+                return None
+            except mvd_verify.Unavailable as e:
+                log.warning("MVD niet bereikbaar, niemand komt binnen: %s", e)
                 return None
             return AccessToken(token=token, client_id=agent.name, scopes=[], expires_at=agent.expires_at)
 

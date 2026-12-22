@@ -25,7 +25,7 @@ class Scherm(Basis):
         super().setUp()
         self.mvd, self.claims, self.kop, self.bank_antwoord = NepMvd(), {}, {}, NIEUW
         self.uitgever, self.vragen, self.gezien = PERSONEN, {}, []
-        self.sub, self.auth_time = "robert", None
+        self.sub, self.auth_time = "beheerder", None
         p = mock.patch.object(eb_sync, "call", side_effect=self.enable_banking)
         p.start()
         self.addCleanup(p.stop)
@@ -316,12 +316,12 @@ class TestOpmaak(unittest.TestCase):
 class TestInstellen(unittest.TestCase):
     def test_uit_tenzij_ingesteld(self):
         with mock.patch.dict(os.environ, clear=True):
-            self.assertEqual(bank_mcp.beheerscherm(None), [])
+            self.assertEqual(bank_mcp.met_mvd(None, PERSONEN)[1], [])
             os.environ |= {"BANK_WEB_CLIENT": "c", "BANK_WEB_URL": "http://bank.example.test", "BANK_WEB_MVD": PERSONEN}
             with self.assertRaises(SystemExit):
-                bank_mcp.beheerscherm(None)
+                bank_mcp.met_mvd(None, PERSONEN)
             os.environ["BANK_WEB_URL"] = BASIS
-            self.assertTrue(bank_mcp.beheerscherm(None))
+            self.assertTrue(bank_mcp.met_mvd(None, PERSONEN)[1])
 
     def test_geen_betalingen(self):
         for module in (bank_web, bank_mcp, eb_sync):

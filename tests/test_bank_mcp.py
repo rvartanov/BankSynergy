@@ -195,7 +195,7 @@ class NepMvd:
     def token(self, **anders):
         nu = int(time.time())
         claims = {"iss": MVD, "aud": DIENST, "sub": "rol", "client_id": "agent", "iat": nu, "exp": nu + 300,
-                  "jti": "1", "mvd_role": "cfo", "act": {"sub": "agent", "name": "a"}, "name": "cfo (a)"} | anders
+                  "jti": "1", "mvd_role": "boekhouder", "act": {"sub": "agent", "name": "a"}, "name": "boekhouder (a)"} | anders
         deel = ".".join(eb_sync.b64(json.dumps(d).encode())
                         for d in ({"typ": "at+jwt", "alg": "EdDSA", "kid": "k1"}, claims))
         return deel + "." + eb_sync.b64(self.sleutel.sign(deel.encode()))
@@ -270,7 +270,7 @@ class TestServer(Basis):
             self.assertTrue(fout.is_error and kapot.is_error)
             self.assertNotIn("TEST", kapot.content[0].text)
         tekst = "\n".join(logs.output)
-        self.assertIn("agent='cfo (a)' tool=transacties", tekst)
+        self.assertIn("agent='boekhouder (a)' tool=transacties", tekst)
         for verboden in ("TEST", "Winkel", token):
             self.assertNotIn(verboden, tekst)
 

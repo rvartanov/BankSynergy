@@ -2,6 +2,8 @@
 *.key
 *.csv
 *.json
-.cfo-enablebanking/
+.banksynergy/
+.venv/
+bank-uitvoer/
 __pycache__/
 .env

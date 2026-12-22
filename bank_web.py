@@ -1,7 +1,7 @@
 """Beheerscherm voor de beheerder: gekoppelde banken, saldi en (opnieuw) koppelen.
 
-Inloggen gaat met de passkey van MVD (OpenID Connect, publieke client met PKCE). Beheren is een
-eigen dienst in MVD: een agent die saldi mag lezen, komt hier niet binnen. Sessies en
+Inloggen gaat met een eigen passkey (eigen_toegang.py) of met de passkey van MVD (OpenID Connect,
+publieke client met PKCE). Een agent die saldi mag lezen, komt hier niet binnen. Sessies en
 openstaande koppelingen staan alleen in het geheugen. Zie docs/scherm.md.
 """
 import base64, collections, dataclasses, datetime as dt, functools, hashlib, html, json, logging, os
@@ -24,8 +24,8 @@ MAX_OPEN = 1000          # zoveel openstaande aanvragen onthouden we hooguit
 MAX_FORMULIER = 8192
 SESSIE, START, VERBORGEN = "__Host-bank", "__Host-bank-start", "__Host-bank-verborgen"
 MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-STIJL = {"tokens.css": "ds/tokens.css", "base.css": "ds/base.css", "semantic.css": "ds/semantic.css",
-         "app.css": "app.css"}
+BESTANDEN = {"tokens.css": "ds/tokens.css", "base.css": "ds/base.css", "semantic.css": "ds/semantic.css",
+             "app.css": "app.css", "passkey.js": "passkey.js"}
 KOPPEN = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'none'; style-src 'self'; form-action 'self'; "
@@ -107,6 +107,25 @@ TEKST = {  # sleutel: (Nederlands, Engels)
     "inlog_fout": ("Inloggen is niet gelukt.", "Signing in did not work."),
     "mvd_weg": ("MVD is nu niet bereikbaar.", "MVD cannot be reached right now."),
     "opnieuw_inloggen": ("Opnieuw proberen", "Try again"),
+    "uitloggen": ("Uitloggen", "Sign out"),
+    "inloggen": ("Inloggen", "Sign in"),
+    "inlog_uitleg": ("Log in met je passkey.", "Sign in with your passkey."),
+    "inlog_knop": ("Inloggen met passkey", "Sign in with passkey"),
+    "eerste_keer": ("Eerste keer, of een nieuw apparaat? Voeg een passkey toe",
+                    "First time, or a new device? Add a passkey"),
+    "toevoegen": ("Passkey toevoegen", "Add a passkey"),
+    "code_uitleg": ("Maak op de computer waar BankSynergy draait een code met: python3 eigen_toegang.py passkey",
+                    "On the computer that runs BankSynergy, make a code with: python3 eigen_toegang.py passkey"),
+    "code": ("Code", "Code"),
+    "maak_uitleg": ("De code klopt. Je apparaat vraagt nu om een passkey te bewaren.",
+                    "The code is correct. Your device will now ask you to save a passkey."),
+    "code_fout": ("Deze code klopt niet of is verlopen. Maak een nieuwe.",
+                  "This code is wrong or has expired. Make a new one."),
+    "passkey_fout": ("De passkey is niet toegevoegd. Probeer het opnieuw met dezelfde code.",
+                     "The passkey was not added. Try again with the same code."),
+    "passkey_browser": ("Dat lukte niet in deze browser. Probeer het opnieuw, of gebruik een nieuwere browser.",
+                        "That did not work in this browser. Try again, or use a newer browser."),
+    "javascript": ("Voor een passkey moet JavaScript aan staan.", "A passkey needs JavaScript to be on."),
     "geweigerd": ("Dit verzoek is geweigerd.", "This request was refused."),
 }
 ICOON = {
@@ -179,6 +198,8 @@ def digest(tekst):
 class Inlog:
     """OpenID Connect bij MVD: authorization code met PKCE, state en nonce."""
 
+    eigen, sessie_sec = False, SESSIE_SEC
+
     def __init__(self, mvd, client, terug, sleutels, klok=time.time, haal=mvd_verify._fetch):
         self.mvd, self.client, self.terug = mvd, client, terug
         self.sleutels, self.klok, self.haal = sleutels, klok, haal
@@ -218,6 +239,9 @@ class Inlog:
             raise Melding("passkey")
         return Sessie(wie["sub"], wie["auth_time"], self.klok() + SESSIE_SEC), begin["naar"]
 
+    def geldig(self, _sessie):
+        return True  # MVD beslist weer als de korte sessie afloopt
+
     def controleer(self, token, nonce):
         kop = jwt.get_unverified_header(token)
         sleutel = self.sleutels.key(str(kop.get("kid")))
@@ -243,13 +267,14 @@ class Koppelaar:
     def __init__(self, bank, redirect, klok=time.time):
         self.bank, self.redirect, self.klok = bank, redirect, klok
         self.open, self.lock = Geheugen(klok), threading.Lock()
+        self.land = os.environ.get("BANK_LAND", "NL").upper()
         self.lijst = (0, [])
 
     def banken(self):
         tot, namen = self.lijst
         if self.klok() >= tot:
             try:
-                antwoord = eb_sync.call(self.bank.conf, "GET", "/aspsps", params={"country": "NL"})
+                antwoord = eb_sync.call(self.bank.conf, "GET", "/aspsps", params={"country": self.land})
             except eb_sync.ApiFout as fout:
                 raise bankfout(fout) from None
             namen = sorted({b["name"] for b in antwoord.get("aspsps", [])}, key=str.lower)
@@ -258,7 +283,7 @@ class Koppelaar:
 
     def begin(self, naam, sub):
         try:
-            url, state, bank, tot = eb_sync.begin_koppeling(self.bank.conf, naam, "NL", self.redirect)
+            url, state, bank, tot = eb_sync.begin_koppeling(self.bank.conf, naam, self.land, self.redirect)
         except eb_sync.Koppelfout:
             raise Melding("geen_naam") from None
         except eb_sync.ApiFout as fout:
@@ -349,9 +374,13 @@ class Pagina:
     def terug(self):
         return f'<p><a href="/">{self.h("terug")}</a></p>'
 
-    def heel(self, titel, inhoud, status=200, naar=None):
+    def heel(self, titel, inhoud, status=200, naar=None, script=None):
         verder = f'<meta http-equiv="refresh" content="1;url={e(naar)}">' if naar else ""
-        stijl = "".join(f'<link rel="stylesheet" href="/web/{naam}">' for naam in STIJL)
+        stijl = "".join(f'<link rel="stylesheet" href="/web/{naam}">' for naam in BESTANDEN if naam.endswith(".css"))
+        koppen = KOPPEN
+        if script:
+            stijl += f'<script src="/web/{script}" defer></script>'
+            koppen = KOPPEN | {"Content-Security-Policy": KOPPEN["Content-Security-Policy"] + "; script-src 'self'"}
         return HTMLResponse(
             f'<!doctype html><html lang="{self.taal}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -359,13 +388,28 @@ class Pagina:
             f'<a class="ds-skip" href="#main">{self.h("naar_inhoud")}</a>'
             '<header class="ds-top"><a class="ds-brand" href="/">BankSynergy</a></header>'
             f'<main class="ds-main ds-main--narrow" id="main" tabindex="-1"><h1>{e(titel)}</h1>{inhoud}</main>'
-            '</body></html>', status, KOPPEN)
+            '</body></html>', status, koppen)
 
     def fout(self, m, status=400, opnieuw=False):
         knop = f'<p><a class="ds-btn" href="/">{self.h("opnieuw_inloggen")}</a></p>' if opnieuw else self.terug()
         return self.heel(self.t("mislukt"), self.melding("danger", [self.t(m.sleutel, **m.waarden)]) + knop, status)
 
-    def overzicht(self, stand, melding, verborgen):
+    def passkey(self, soort, titel, uitleg, knop, naar, state, opties, onder=""):
+        return self.heel(self.t(titel), (
+            f'<p>{self.h(uitleg)}</p><noscript><p>{self.h("javascript")}</p></noscript>'
+            f'<p id="passkey-fout" role="alert" hidden>{self.h("passkey_browser")}</p>'
+            f'<form method="post" action="{naar}" data-passkey="{soort}" data-opties="{e(opties)}">'
+            f'<input type="hidden" name="state" value="{e(state)}"><input type="hidden" name="antwoord">'
+            f'<button class="ds-btn ds-btn--primary">{self.h(knop)}</button></form>{onder}'), script="passkey.js")
+
+    def code(self):
+        return self.heel(self.t("toevoegen"), (
+            f'<p>{self.h("code_uitleg")}</p><form method="post" action="/toegang"><label class="ds-field">'
+            f'<span class="ds-label">{self.h("code")}</span><input class="ds-input" name="code" required '
+            'autocomplete="off" autocapitalize="characters" spellcheck="false"></label>'
+            f'<button class="ds-btn ds-btn--primary">{self.h("verder")}</button></form>{self.terug()}'))
+
+    def overzicht(self, stand, melding, verborgen, uitloggen):
         delen = [self.melding(melding[0], [self.t(s, **w) for s, w in melding[1]])] if melding else []
         if stand["bijgewerkt"]:
             icoon, tekst, waarde = ("oog", "toon", "0") if verborgen else ("oog_dicht", "verberg", "1")
@@ -380,6 +424,9 @@ class Pagina:
             delen.append(self.melding("warning", stand["meldingen"]))
         delen += [self.bank(b, verborgen) for b in stand["banken"]] or [f'<p>{self.h("geen_bank")}</p>']
         delen.append(f'<p><a class="ds-btn" href="/koppelen">{self.h("andere")}</a></p>')
+        if uitloggen:
+            delen.append(f'<form method="post" action="/uitloggen"><button class="ds-btn">{self.h("uitloggen")}'
+                         '</button></form>')
         return self.heel(self.t("banken"), "".join(delen))
 
     def bank(self, b, verborgen):
@@ -484,6 +531,8 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
 
             def werk():
                 sessie = None if open_voor_iedereen else sessies.lees(request.cookies.get(SESSIE))
+                if sessie and not inlog.geldig(sessie):
+                    sessie = None
                 te_oud = vers and sessie and klok() - sessie.ingelogd > VERS_INGELOGD_SEC + LEES_SEC
                 if not open_voor_iedereen and (not sessie or te_oud):
                     hier = request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -504,7 +553,7 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
 
     def overzicht(request, pagina, sessie, _formulier):
         melding, sessie.melding = sessie.melding, None
-        return pagina.overzicht(bank.overzicht(), melding, request.cookies.get(VERBORGEN) == "1")
+        return pagina.overzicht(bank.overzicht(), melding, request.cookies.get(VERBORGEN) == "1", inlog.eigen)
 
     def saldo(_request, _pagina, _sessie, formulier):
         """De keuze blijft op dit apparaat bewaard, ook na opnieuw inloggen."""
@@ -546,27 +595,65 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
     def geplakt(_request, _pagina, sessie, formulier):
         return afronden(sessie, *eb_sync.lees_terugkeer(formulier.get("adres", "")))
 
-    def ingelogd(request, pagina, _sessie, _formulier):
+    def ingelogd(request, pagina, _sessie, formulier):
         try:
-            sessie, naar = inlog.rond_af(request.query_params, request.cookies.get(START))
+            sessie, naar = inlog.rond_af(formulier or request.query_params, request.cookies.get(START))
         except Melding as m:
             return pagina.fout(m, 403, opnieuw=True)
         kenmerk = secrets.token_urlsafe(32)
-        sessies.zet(kenmerk, sessie, SESSIE_SEC)
+        sessies.zet(kenmerk, sessie, inlog.sessie_sec)
         log.info("beheer: ingelogd")
         antwoord = ga(naar)
-        antwoord.set_cookie(SESSIE, kenmerk, max_age=SESSIE_SEC, secure=True, httponly=True, samesite="lax")
+        antwoord.set_cookie(SESSIE, kenmerk, max_age=inlog.sessie_sec, secure=True, httponly=True, samesite="lax")
         antwoord.delete_cookie(START, secure=True, httponly=True, samesite="lax")
         return antwoord
 
-    def stijl(request):
-        naam = STIJL.get(request.path_params["naam"])
+    def uitloggen(request, _pagina, _sessie, _formulier):
+        sessies.neem(request.cookies.get(SESSIE))
+        antwoord = ga("/")
+        antwoord.delete_cookie(SESSIE, secure=True, httponly=True, samesite="lax")
+        return antwoord
+
+    def inloggen(request, pagina, _sessie, _formulier):
+        state = request.query_params.get("state", "")
+        opties = inlog.opties(state)
+        if not opties:
+            return naar_inloggen("/")
+        return pagina.passkey("inloggen", "inloggen", "inlog_uitleg", "inlog_knop", "/inloggen/klaar", state, opties,
+                              f'<p><a href="/toegang">{pagina.h("eerste_keer")}</a></p>')
+
+    def toegang(_request, pagina, _sessie, _formulier):
+        return pagina.code()
+
+    def toevoegen(_request, pagina, _sessie, formulier):
+        state, opties, browser = inlog.begin_toevoegen(formulier.get("code", ""))
+        antwoord = pagina.passkey("toevoegen", "toevoegen", "maak_uitleg", "toevoegen", "/toegang/klaar", state, opties)
+        antwoord.set_cookie(START, browser, max_age=INLOG_SEC, secure=True, httponly=True, samesite="lax")
+        return antwoord
+
+    def toegevoegd(request, _pagina, _sessie, formulier):
+        inlog.rond_toevoegen_af(formulier, request.cookies.get(START))
+        log.info("beheer: passkey toegevoegd")
+        return ga("/")
+
+    def bestand(request):
+        naam = BESTANDEN.get(request.path_params["naam"])
         if not naam:
             return Response("Niet gevonden", 404)
-        return FileResponse(os.path.join(MAP, naam), media_type="text/css",
+        return FileResponse(os.path.join(MAP, naam), media_type="text/css" if naam.endswith(".css") else "text/javascript",
                             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
-    return [
+    eigen = [
+        Route("/inloggen", scherm(inloggen, open_voor_iedereen=True), methods=["GET"]),
+        Route("/inloggen/klaar", scherm(ingelogd, open_voor_iedereen=True), methods=["POST"]),
+        Route("/uitloggen", scherm(uitloggen), methods=["POST"]),
+        Route("/toegang", scherm(toegang, open_voor_iedereen=True), methods=["GET"]),
+        Route("/toegang", scherm(toevoegen, open_voor_iedereen=True), methods=["POST"]),
+        Route("/toegang/klaar", scherm(toegevoegd, open_voor_iedereen=True), methods=["POST"]),
+    ] if inlog.eigen else [
+        Route("/inloggen/klaar", scherm(ingelogd, open_voor_iedereen=True), methods=["GET"]),
+    ]
+    return eigen + [
         Route("/", scherm(overzicht), methods=["GET"]),
         Route("/vernieuwen", scherm(vernieuwen), methods=["POST"]),
         Route("/saldo", scherm(saldo), methods=["POST"]),
@@ -574,6 +661,5 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
         Route("/koppelen", scherm(naar_de_bank, vers=True), methods=["POST"]),
         Route("/koppelen/terug", scherm(terug_van_bank), methods=["GET"]),
         Route("/koppelen/plakken", scherm(geplakt), methods=["POST"]),
-        Route("/inloggen/klaar", scherm(ingelogd, open_voor_iedereen=True), methods=["GET"]),
-        Route("/web/{naam}", stijl, methods=["GET"]),
+        Route("/web/{naam}", bestand, methods=["GET"]),
     ]

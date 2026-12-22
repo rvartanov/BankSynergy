@@ -9,7 +9,7 @@ import eb_sync  # noqa: E402
 NU = dt.datetime(2026, 12, 22, 12, 0, tzinfo=dt.timezone.utc).timestamp()
 SESSIES = {
     "Testbank": {"session_id": "s1", "valid_until": "2027-06-07T10:00:00Z", "accounts": [
-        {"uid": "uid-geheim-1", "iban": "NL00TEST0123456789", "name": "A. Voorbeeld", "currency": "EUR"}]},
+        {"uid": "uid-geheim-1", "iban": "NL13TEST0123456789", "name": "A. Voorbeeld", "currency": "EUR"}]},
     "Proefbank": {"session_id": "s2", "valid_until": "2027-06-07T10:00:00+00:00", "accounts": [
         {"uid": "uid-geheim-2", "iban": None, "name": "A. Voorbeeld", "currency": "EUR"}]},
 }
@@ -21,7 +21,7 @@ def tx(datum, bedrag, naam="Winkel", tekst="boodschappen"):
             "creditor_account": {"iban": "NL00TEST0000004321"}, "remittance_information": [tekst]}
 
 
-TXS = [tx("2026-12-20", "12.50"), tx("2026-12-01", "7.00", "Boekhandel", "naar NL00 TEST 0000 0012 34 BOEK"),
+TXS = [tx("2026-12-20", "12.50"), tx("2026-12-01", "7.00", "Boekhandel", "naar NL49 TEST 0000 0012 34 BOEK"),
        tx("2026-10-02", "3.00")]
 SALDO = [{"balance_type": "CLBD", "balance_amount": {"amount": "100.10", "currency": "EUR"},
           "reference_date": "2026-12-21"}]
@@ -61,10 +61,44 @@ class TestBank(Basis):
     def test_geen_volledige_rekeningnummers_of_uids(self):
         uit = json.dumps([self.bank.rekeningen(), self.bank.saldi(), self.bank.transacties("2026-10-01")],
                          ensure_ascii=False)
-        for verboden in ("NL00", "0123456789", "uid-geheim", "Voorbeeld", "0000 0012"):
+        for verboden in ("TEST", "0123456789", "uid-geheim", "Voorbeeld", "0000 0012"):
             self.assertNotIn(verboden, uit)
         self.assertIn("naar …1234 BOEK", uit)
         self.assertIn("Testbank …6789", uit)
+
+    def test_iban_in_elke_schrijfwijze(self):
+        iban = "NL13TEST0123456789"
+        g = [iban[i:i + 4] for i in range(0, 18, 4)]
+        for vorm in (iban, iban.lower(), "IBAN" + iban, "ref_" + iban + "X", "-".join(g), ".".join(g),
+                     "\u00a0".join(g), "  ".join(g), iban[:8] + " " + iban[8:]):
+            with self.subTest(vorm):
+                uit = bank_mcp.zonder_ibans(f"van {vorm} december")
+                self.assertIn("…6789", uit)
+                self.assertNotIn("0123", uit)
+                self.assertTrue(uit.startswith("van ") and uit.endswith(" december"), uit)
+        for gewoon in ("factuur AB12 van 12 december 2026", "pas12 Utrecht", ""):
+            self.assertEqual(bank_mcp.zonder_ibans(gewoon), gewoon)
+
+    def test_vers_en_fouten_belasten_de_bank_niet(self):
+        self.bank.saldi("Testbank")
+        for _ in range(5):
+            self.bank.saldi("Testbank", vers=True)
+        self.assertEqual(self.saldo.call_count, 1)
+        self.nu += bank_mcp.BEWAAR_SEC
+        self.saldo.side_effect = eb_sync.ApiFout(429, "", "x")
+        for _ in range(5):
+            self.assertIn("vorige stand", self.bank.saldi("Testbank")["meldingen"][0])
+        self.assertEqual(self.saldo.call_count, 2)
+        self.nu += bank_mcp.WACHT_VOL_SEC
+        self.saldo.side_effect = None
+        self.assertEqual(self.bank.saldi("Testbank")["meldingen"], [])
+
+    def test_oudere_periode_geweigerd_toont_wat_er_is(self):
+        self.bank.transacties("2026-12-01", bank="Testbank")
+        self.tx.side_effect = eb_sync.ApiFout(429, "", "x")
+        r = self.bank.transacties("2026-06-01", bank="Testbank")
+        self.assertEqual(r["aantal"], 3)
+        self.assertIn("vorige stand vanaf 2026-09-24", r["meldingen"][0])
 
     def test_binnen_zes_uur_uit_geheugen(self):
         self.bank.transacties("2026-12-01")
@@ -73,11 +107,13 @@ class TestBank(Basis):
         self.nu += bank_mcp.BEWAAR_SEC
         self.bank.transacties("2026-12-01")
         self.assertEqual(self.tx.call_count, 4)
+        self.nu += bank_mcp.VERS_SEC
         self.bank.transacties("2026-12-01", vers=True)
         self.assertEqual(self.tx.call_count, 6)
 
     def test_bank_weigert_geeft_vorige_stand_met_melding(self):
         self.bank.saldi()
+        self.nu += bank_mcp.VERS_SEC
         self.saldo.side_effect = eb_sync.ApiFout(429, "ASPSP_RATE_LIMIT_EXCEEDED", "vol uid-geheim-1")
         r = self.bank.saldi(vers=True)
         self.assertEqual(len(r["saldi"]), 2)
@@ -100,7 +136,7 @@ class TestBank(Basis):
         r = self.bank.transacties("2025-01-01", bank="Testbank")
         self.assertEqual(r["aantal"], 3)
         self.assertIn("2026-10-02", r["meldingen"][0])
-        self.bank.transacties("2025-01-01", bank="Testbank")
+        self.bank.transacties("2024-01-01", bank="Testbank")
         self.assertEqual(self.tx.call_count, 2)  # tweede keer uit het geheugen
 
     def test_te_veel_regels_wordt_gemeld(self):
@@ -167,7 +203,7 @@ class TestServer(Basis):
                     tools = (await c.list_tools()).tools
                     goed = await c.call_tool("transacties", {"van": "2026-12-01", "zoek": "winkel"})
                     fout = await c.call_tool("transacties", {"van": "gisteren"})
-                    self.saldo.side_effect = RuntimeError("NL00TEST0123456789")
+                    self.saldo.side_effect = ValueError("NL13TEST0123456789")
                     kapot = await c.call_tool("saldi", {})
                     return tools, goed, fout, kapot
 
@@ -182,12 +218,12 @@ class TestServer(Basis):
             self.assertFalse(goed.is_error)
             self.assertIn("Winkel", goed.content[0].text)
             self.assertTrue(fout.is_error and kapot.is_error)
-            self.assertNotIn("NL00", kapot.content[0].text)
+            self.assertNotIn("TEST", kapot.content[0].text)
             bank_mcp.agent_intrekken("cfo")
             self.assertEqual(self.post(url, token), 401)
         tekst = "\n".join(logs.output)
         self.assertIn("agent=cfo tool=transacties", tekst)
-        for verboden in ("NL00", "Winkel", token):
+        for verboden in ("TEST", "Winkel", token):
             self.assertNotIn(verboden, tekst)
 
     def test_health_meldt_bijna_verlopen(self):

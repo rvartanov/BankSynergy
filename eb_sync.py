@@ -19,7 +19,7 @@ Cloud (EB_APP_ID, EB_PRIVATE_KEY en EB_STATE_DIR als omgevingsvariabelen):
   python3 eb_sync.py link-finish --url "<terug-URL met code en state>"
 Zie README.md.
 """
-import argparse, base64, csv, datetime as dt, json, os, subprocess, sys, time
+import argparse, base64, csv, datetime as dt, http.client, json, os, subprocess, sys, time
 import urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 
 API = "https://api.enablebanking.com"
@@ -84,7 +84,7 @@ def call(conf, method, path, body=None, params=None):
         except (ValueError, AttributeError):
             code = ""
         raise ApiFout(e.code, code, f"Fout {e.code} bij {method} {path}: {tekst[:500]}") from None
-    except (OSError, ValueError) as e:  # geen verbinding, time-out of geen geldige JSON
+    except (OSError, ValueError, http.client.HTTPException) as e:  # geen verbinding, time-out of geen geldige JSON
         raise ApiFout(None, "", f"Geen bruikbaar antwoord bij {method} {path}: {type(e).__name__}") from None
 
 

@@ -13,7 +13,8 @@
 Veel banken staan zonder aanwezige gebruiker maar 4 keer per dag ophalen toe en geven dan vaak alleen de laatste 90 dagen ([FAQ Enable Banking](https://enablebanking.com/docs/faq/)). Daarom:
 
 - een antwoord blijft 6 uur in het geheugen; `opgehaald_om` toont het tijdstip;
-- met `vers: true` haalt de server opnieuw op; weigert de bank, dan komt de vorige stand terug met een melding;
+- met `vers: true` haalt de server opnieuw op als de stand ouder is dan 15 minuten; weigert de bank, dan komt de vorige stand terug met een melding;
+- na een fout wacht de server 5 minuten, na een bereikte limiet een uur, voordat hij de bank opnieuw vraagt;
 - de server doet nooit alsof er een gebruiker aanwezig is (geen `Psu-*`-headers).
 
 ## Veiligheid

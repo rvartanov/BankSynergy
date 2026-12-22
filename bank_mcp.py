@@ -14,18 +14,51 @@ import eb_sync
 
 BEWAAR_SEC = 6 * 3600   # veel banken staan zonder aanwezige gebruiker 4 keer per dag ophalen toe
 VENSTER_DAGEN = 89      # en geven dan vaak alleen de laatste 90 dagen
+VERS_SEC = 15 * 60      # 'vers' haalt niet opnieuw op als de stand jonger is dan dit
+WACHT_SEC = 5 * 60      # na een fout bij de bank even niet opnieuw proberen
+WACHT_VOL_SEC = 3600    # en langer als de bank zegt dat de daglimiet op is
 MAX_REGELS = 1000
 AGENT_NAAM = re.compile(r"[a-z][a-z0-9-]{0,31}")
-IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4})(?: \d{4}){2,6}(?: \d{1,3})?)\b")
+IBAN_BEGIN = re.compile(r"[A-Z]{2}\d{2}", re.I)
+TUSSEN = " .-_/\u00a0\u202f"  # tekens die mensen en banken binnen een IBAN zetten
 log = logging.getLogger("bank_mcp")
+
+
+class Vraagfout(ValueError):
+    """De vraag van de agent klopt niet; deze tekst mag terug naar de agent."""
 
 
 def kort(iban):
     return "…" + iban.replace(" ", "")[-4:]
 
 
+def iban_einde(tekst, begin):
+    """Positie na de langste geldige IBAN (controlegetal klopt) vanaf begin, of None."""
+    tekens, einde = "", None
+    for i in range(begin, len(tekst)):
+        c = tekst[i].upper()
+        if c in TUSSEN:
+            continue
+        if not (c.isascii() and c.isalnum()) or len(tekens) == 34:
+            break
+        tekens += c
+        if len(tekens) >= 15:
+            getal = "".join(str(int(x, 36)) for x in tekens[4:] + tekens[:4])
+            if int(getal) % 97 == 1:
+                einde = i + 1
+    return einde
+
+
 def zonder_ibans(tekst):
-    return IBAN.sub(lambda m: kort(m.group()), tekst)
+    uit, klaar, zoek = "", 0, 0
+    while m := IBAN_BEGIN.search(tekst, zoek):
+        einde = iban_einde(tekst, m.start())
+        if einde:
+            uit += tekst[klaar:m.start()] + "…" + re.sub(r"[\W_]", "", tekst[m.start():einde])[-4:]
+            klaar = zoek = einde
+        else:
+            zoek = m.start() + 1
+    return uit + tekst[klaar:]
 
 
 # --- toegang per agent -------------------------------------------------------------------
@@ -82,6 +115,7 @@ class Bank:
         self.conf, self.klok = conf, klok
         self.lock = threading.Lock()
         self.geheugen = {}  # (soort, uid) -> {"tijd", "van", "data", "ingekort"}
+        self.wacht = {}     # (soort, uid) -> (tot wanneer niet opnieuw proberen, reden)
 
     def vandaag(self):
         return dt.datetime.fromtimestamp(self.klok()).date()
@@ -96,7 +130,7 @@ class Bank:
             return alle
         gekozen = {b: s for b, s in alle.items() if b.lower() == bank.strip().lower()}
         if not gekozen:
-            raise ValueError("Onbekende bank. Gekoppeld: " + (", ".join(alle) or "geen"))
+            raise Vraagfout("Onbekende bank. Gekoppeld: " + (", ".join(alle) or "geen"))
         return gekozen
 
     def per_rekening(self, bank=None):
@@ -109,10 +143,19 @@ class Bank:
         """Geeft (gegevens of None, melding of None)."""
         sleutel = (soort, acc["uid"])
         oud = self.geheugen.get(sleutel)
-        if oud and oud["van"] > van:
-            oud = None
-        if oud and not vers and self.klok() - oud["tijd"] < BEWAAR_SEC:
+        past = oud and (oud["van"] <= van or oud["ingekort"])
+        if past and self.klok() - oud["tijd"] < (VERS_SEC if vers else BEWAAR_SEC):
             return oud, None
+
+        def vorige_stand(reden):
+            if not oud:
+                return None, reden
+            vanaf = "" if past else f" vanaf {oud['van']}"
+            return oud, f"{reden}; dit is de vorige stand{vanaf}"
+
+        tot, reden = self.wacht.get(sleutel, (0, ""))
+        if self.klok() < tot:
+            return vorige_stand(reden)
         grens = (self.vandaag() - dt.timedelta(days=VENSTER_DAGEN)).isoformat()
         ingekort = False
         try:
@@ -124,9 +167,10 @@ class Bank:
                     raise
                 data, ingekort = haal(grens), True
         except eb_sync.ApiFout as e:
-            return oud, uitleg(e) + (", dit is de vorige stand" if oud else "")
-        nieuw = {"tijd": self.klok(), "van": van, "data": data, "ingekort": ingekort}
-        self.geheugen[sleutel] = nieuw
+            self.wacht[sleutel] = (self.klok() + (WACHT_VOL_SEC if e.status == 429 else WACHT_SEC), uitleg(e))
+            return vorige_stand(uitleg(e))
+        self.wacht.pop(sleutel, None)
+        self.geheugen[sleutel] = nieuw = {"tijd": self.klok(), "van": van, "data": data, "ingekort": ingekort}
         return nieuw, None
 
     def tijdstip(self, item):
@@ -155,10 +199,13 @@ class Bank:
         return {"saldi": rijen, "meldingen": meldingen}
 
     def transacties(self, van, tot=None, bank=None, zoek=None, vers=False):
-        van_d = dt.date.fromisoformat(van)
-        tot_d = dt.date.fromisoformat(tot) if tot else self.vandaag()
+        try:
+            van_d = dt.date.fromisoformat(van)
+            tot_d = dt.date.fromisoformat(tot) if tot else self.vandaag()
+        except ValueError:
+            raise Vraagfout("Schrijf datums als JJJJ-MM-DD.") from None
         if van_d > tot_d:
-            raise ValueError("'van' ligt na 'tot'.")
+            raise Vraagfout("'van' ligt na 'tot'.")
         van, tot = van_d.isoformat(), tot_d.isoformat()
         grens = (self.vandaag() - dt.timedelta(days=VENSTER_DAGEN)).isoformat()
         rijen, meldingen, stand = [], [], {}
@@ -224,7 +271,7 @@ def maak_app(bank, hosts, issuer="http://127.0.0.1"):
         log.info("agent=%s tool=%s", agent.client_id if agent else "?", tool)
         try:
             return functie(*args)
-        except ValueError as e:
+        except Vraagfout as e:
             raise ToolError(str(e)) from None
         except Exception as e:  # nooit bankgegevens in het log of in de foutmelding
             log.error("tool=%s mislukt: %s", tool, type(e).__name__)
@@ -237,7 +284,7 @@ def maak_app(bank, hosts, issuer="http://127.0.0.1"):
 
     @server.tool(annotations=lezen)
     def saldi(bank_naam: str | None = None, vers: bool = False) -> dict:
-        """Saldo per rekening. bank_naam: alleen deze bank. vers: opnieuw ophalen bij de bank;
+        """Saldo per rekening. bank_naam: alleen deze bank. vers: ophalen als de stand ouder is dan 15 minuten;
         gebruik dat spaarzaam, banken staan vaak maar 4 keer per dag toe."""
         return voer_uit("saldi", bank.saldi, bank_naam, vers)
 
@@ -245,7 +292,7 @@ def maak_app(bank, hosts, issuer="http://127.0.0.1"):
     def transacties(van: str, tot: str | None = None, bank_naam: str | None = None,
                     zoek: str | None = None, vers: bool = False) -> dict:
         """Transacties van 'van' tot en met 'tot' (JJJJ-MM-DD, standaard vandaag). Uitgaven zijn
-        negatief. zoek: woord in tegenpartij of omschrijving. vers: opnieuw ophalen bij de bank;
+        negatief. zoek: woord in tegenpartij of omschrijving. vers: ophalen als de stand ouder is dan 15 minuten;
         gebruik dat spaarzaam, banken staan vaak maar 4 keer per dag toe."""
         return voer_uit("transacties", bank.transacties, van, tot, bank_naam, zoek, vers)
 

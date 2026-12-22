@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 User=banksynergy
 Group=banksynergy
-# EB_APP_ID en BANK_MCP_HOST (de naam waaronder de proxy de server aanbiedt)
+# EB_APP_ID, MVD_ISSUER en BANK_MCP_HOST (de naam waaronder de proxy de server aanbiedt)
 EnvironmentFile=/etc/banksynergy/env
 Environment=EB_STATE_DIR=/var/lib/banksynergy
 Environment=EB_PRIVATE_KEY_FILE=%d/eb-key
@@ -14,7 +14,7 @@ LoadCredentialEncrypted=eb-key:/etc/credstore.encrypted/banksynergy-eb-key
 StateDirectory=banksynergy
 StateDirectoryMode=0700
 WorkingDirectory=/opt/banksynergy
-ExecStart=/opt/banksynergy/.venv/bin/python bank_mcp.py serve
+ExecStart=/opt/banksynergy/.venv/bin/python bank_mcp.py
 Restart=on-failure
 RestartSec=5
 UMask=0077

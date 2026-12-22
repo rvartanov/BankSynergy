@@ -5,6 +5,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bank_mcp  # noqa: E402
 import eb_sync  # noqa: E402
+import mvd_verify  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 
 NU = dt.datetime(2026, 12, 22, 12, 0, tzinfo=dt.timezone.utc).timestamp()
 SESSIES = {
@@ -157,21 +159,38 @@ class TestBank(Basis):
         self.assertIn("nieuwste 2", r["meldingen"][-1])
 
 
-class TestAgents(Basis):
-    def test_toevoegen_en_intrekken(self):
-        token = bank_mcp.agent_toevoegen("cfo")
-        self.assertEqual(bank_mcp.agent_bij_token(token), "cfo")
-        self.assertIsNone(bank_mcp.agent_bij_token("fout"))
-        with open(bank_mcp.agents_pad()) as f:
-            self.assertNotIn(token, f.read())
-        with self.assertRaises(SystemExit):
-            bank_mcp.agent_toevoegen("cfo")
-        bank_mcp.agent_intrekken("cfo")
-        self.assertIsNone(bank_mcp.agent_bij_token(token))
+MVD, DIENST = "https://mvd.example.test", "service:banksynergy"
+
+
+class NepMvd:
+    """Geeft bewijzen uit zoals MVD, met een eigen testsleutel."""
+
+    def __init__(self):
+        self.sleutel, self.bereikbaar = Ed25519PrivateKey.generate(), True
+        self.verifier = mvd_verify.Verifier(
+            MVD, DIENST, mvd_verify.KeySet(MVD + "/oidc/jwks", fetch=self.jwks))
+
+    def jwks(self, _verzoek):
+        if not self.bereikbaar:
+            raise mvd_verify.Unavailable("uit")
+        x = eb_sync.b64(self.sleutel.public_key().public_bytes_raw())
+        return json.dumps({"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": x}]}).encode()
+
+    def token(self, **anders):
+        nu = int(time.time())
+        claims = {"iss": MVD, "aud": DIENST, "sub": "rol", "client_id": "agent", "iat": nu, "exp": nu + 300,
+                  "jti": "1", "mvd_role": "cfo", "act": {"sub": "agent", "name": "a"}, "name": "cfo (a)"} | anders
+        deel = ".".join(eb_sync.b64(json.dumps(d).encode())
+                        for d in ({"typ": "at+jwt", "alg": "EdDSA", "kid": "k1"}, claims))
+        return deel + "." + eb_sync.b64(self.sleutel.sign(deel.encode()))
 
 
 class TestServer(Basis):
     """Echte HTTP-server op een vrije poort, aangesproken met de officiële MCP-client."""
+
+    def setUp(self):
+        super().setUp()
+        self.mvd = NepMvd()
 
     @contextlib.contextmanager
     def draait(self):
@@ -179,7 +198,7 @@ class TestServer(Basis):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             poort = s.getsockname()[1]
-        srv = uvicorn.Server(uvicorn.Config(bank_mcp.maak_app(self.bank, [f"127.0.0.1:{poort}"]),
+        srv = uvicorn.Server(uvicorn.Config(bank_mcp.maak_app(self.bank, [f"127.0.0.1:{poort}"], self.mvd.verifier),
                                             host="127.0.0.1", port=poort, log_level="error"))
         t = threading.Thread(target=srv.run)
         t.start()
@@ -206,7 +225,7 @@ class TestServer(Basis):
         import httpx2
         from mcp.client.client import Client
         from mcp.client.streamable_http import streamable_http_client
-        token = bank_mcp.agent_toevoegen("cfo")
+        token = self.mvd.token()
 
         async def gesprek(url):
             async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http:
@@ -220,7 +239,11 @@ class TestServer(Basis):
 
         with self.assertLogs("bank_mcp", logging.INFO) as logs, self.draait() as url:
             self.assertEqual(self.post(url), 401)
-            self.assertEqual(self.post(url, "fout"), 401)
+            verlopen = int(time.time()) - 60
+            for fout in ("fout", self.mvd.token(aud="service:anders"), self.mvd.token(iss="https://kwaad.example"),
+                         self.mvd.token(exp=verlopen), NepMvd().token(), token[:-4] + "AAAA"):
+                self.assertEqual(self.post(url, fout), 401)
+            self.assertEqual(self.post(url, token), 200)
             self.assertIn(self.post(url, token, host="kwaad.example"), (403, 421))
             tools, goed, fout, kapot = asyncio.run(gesprek(url))
             self.assertEqual(httpx2.get(url + "/health").status_code, 200)
@@ -230,12 +253,15 @@ class TestServer(Basis):
             self.assertIn("Winkel", goed.content[0].text)
             self.assertTrue(fout.is_error and kapot.is_error)
             self.assertNotIn("TEST", kapot.content[0].text)
-            bank_mcp.agent_intrekken("cfo")
-            self.assertEqual(self.post(url, token), 401)
         tekst = "\n".join(logs.output)
-        self.assertIn("agent=cfo tool=transacties", tekst)
+        self.assertIn("agent='cfo (a)' tool=transacties", tekst)
         for verboden in ("TEST", "Winkel", token):
             self.assertNotIn(verboden, tekst)
+
+    def test_mvd_onbereikbaar_weigert(self):
+        self.mvd.bereikbaar = False
+        with self.assertLogs("bank_mcp", logging.WARNING), self.draait() as url:
+            self.assertEqual(self.post(url, self.mvd.token()), 401)
 
     def test_health_meldt_bijna_verlopen(self):
         import httpx2

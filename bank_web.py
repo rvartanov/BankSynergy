@@ -1,10 +1,10 @@
 """Beheerscherm voor de beheerder: gekoppelde banken, saldi en (opnieuw) koppelen.
 
-Inloggen gaat met een eigen passkey (eigen_toegang.py) of met de passkey van MVD (OpenID Connect,
+Inloggen gaat met een eigen passkey (passkeys.py) of met de passkey van MVD (OpenID Connect,
 publieke client met PKCE). Een agent die saldi mag lezen, komt hier niet binnen. Sessies en
 openstaande koppelingen staan alleen in het geheugen. Zie docs/scherm.md.
 """
-import base64, collections, dataclasses, datetime as dt, functools, hashlib, html, json, logging, os
+import base64, datetime as dt, functools, hashlib, html, json, logging, os
 import re, secrets, threading, time, urllib.parse, urllib.request
 
 import anyio.to_thread
@@ -14,14 +14,16 @@ from starlette.routing import Route
 
 import eb_sync
 import mvd_verify
+from teksten import TEKST
+from toegang import Geheugen, Melding, Sessie, Toegang, digest
 
 SESSIE_SEC = 15 * 60     # daarna opnieuw langs MVD; zolang je daar bent ingelogd gaat dat vanzelf
 INLOG_SEC = 10 * 60      # zo lang mag het inloggen bij MVD duren
 KOPPEL_SEC = 30 * 60     # en het inloggen bij de bank
 VERS_INGELOGD_SEC = 5 * 60   # koppelen vraagt een passkey die niet ouder is dan dit
 LEES_SEC = 5 * 60        # met deze ruimte om de pagina te lezen
-MAX_OPEN = 1000          # zoveel openstaande aanvragen onthouden we hooguit
 MAX_FORMULIER = 8192
+POGINGEN, POGING_SEC = 10, 600   # zo vaak mag inloggen per adres mislukken
 SESSIE, START, VERBORGEN = "__Host-bank", "__Host-bank-start", "__Host-bank-verborgen"
 MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 BESTANDEN = {"tokens.css": "ds/tokens.css", "base.css": "ds/base.css", "semantic.css": "ds/semantic.css",
@@ -37,107 +39,6 @@ KOPPEN = {
 log = logging.getLogger("bank_mcp")
 e = html.escape
 
-TEKST = {  # sleutel: (Nederlands, Engels)
-    "banken": ("Banken", "Banks"),
-    "naar_inhoud": ("Naar de inhoud", "Skip to content"),
-    "geen_bank": ("Er is nog geen bank gekoppeld.", "No bank is linked yet."),
-    "bijgewerkt": ("Bijgewerkt {tijd}", "Updated {tijd}"),
-    "vernieuwen": ("Vernieuwen", "Refresh"),
-    "geldig": ("Nog {dagen} dagen geldig", "Valid for {dagen} more days"),
-    "bijna": ("Verloopt over {dagen} dagen", "Expires in {dagen} days"),
-    "verlopen": ("Toestemming verlopen", "Consent expired"),
-    "tot": ("Toestemming tot {datum}", "Consent until {datum}"),
-    "geboekt": ("geboekt", "booked"),
-    "beschikbaar": ("beschikbaar", "available"),
-    "saldo": ("saldo", "balance"),
-    "verberg": ("Verberg saldo", "Hide balances"),
-    "toon": ("Toon saldo", "Show balances"),
-    "verborgen": ("Saldo verborgen", "Balance hidden"),
-    "geen_saldo": ("Geen saldo", "No balance"),
-    "opnieuw": ("Opnieuw koppelen", "Link again"),
-    "andere": ("Nieuwe bank toevoegen", "Add a new bank"),
-    "koppel_titel": ("{bank} koppelen", "Link {bank}"),
-    "koppel_uitleg": ("Je logt in bij je bank en geeft toestemming om saldi en transacties te lezen. "
-                      "Betalen kan hiermee niet.",
-                      "You sign in at your bank and allow reading balances and transactions. "
-                      "This cannot make payments."),
-    "koppel_oud": ("De huidige koppeling blijft werken tot de nieuwe klaar is.",
-                   "The current link keeps working until the new one is ready."),
-    "nieuw_uitleg": ("Een nieuwe bank voeg je eerst toe bij Enable Banking. Anders geeft de bank geen gegevens.",
-                     "Add a new bank at Enable Banking first. Otherwise the bank returns no data."),
-    "nieuw_1": ("Open je applicatie in het Control Panel van Enable Banking.",
-                "Open your application in the Enable Banking Control Panel."),
-    "nieuw_2": ("Koppel daar de rekening aan de applicatie. Je logt daarvoor in bij je bank.",
-                "Link the account to the application there. You sign in at your bank to do this."),
-    "nieuw_3": ("Kom hier terug en kies je bank.", "Come back here and choose your bank."),
-    "nieuw_klaar": ("Gedaan, kies je bank", "Done, choose your bank"),
-    "nieuw_lijst": ("Staat je bank er niet bij? Als hij al gekoppeld is, vind je hem op het overzicht.",
-                    "Is your bank not listed? If it is already linked, you find it on the overview."),
-    "control": ("Gaat het om een nieuwe rekening? Voeg die eerst toe in het Control Panel van Enable Banking. "
-                "Anders geeft de bank geen gegevens.",
-                "Is this a new account? Add it in the Enable Banking Control Panel first. "
-                "Otherwise the bank returns no data."),
-    "control_link": ("Control Panel openen", "Open the Control Panel"),
-    "bank": ("Bank", "Bank"),
-    "kies": ("Kies een bank", "Choose a bank"),
-    "verder": ("Verder", "Continue"),
-    "naar_bank": ("Naar {bank}", "Go to {bank}"),
-    "terug": ("Terug naar het overzicht", "Back to the overview"),
-    "doorsturen": ("Je gaat nu naar {bank}. Gebeurt er niets? Gebruik dan de knop.",
-                   "You are being sent to {bank}. If nothing happens, use the button."),
-    "plak_uitleg": ("Na het inloggen bij de bank kom je op een pagina die niet laadt. Dat klopt. "
-                    "Kopieer de hele adresregel van die pagina en plak hem hier.",
-                    "After signing in at the bank you get a page that does not load. That is expected. "
-                    "Copy the full address of that page and paste it here."),
-    "adresregel": ("Adresregel", "Address"),
-    "afronden": ("Koppeling afronden", "Finish linking"),
-    "gelukt": ("Gelukt", "Done"),
-    "gekoppeld": ("{bank} is gekoppeld: {n} rekening(en), geldig tot {datum}.",
-                  "{bank} is linked: {n} account(s), valid until {datum}."),
-    "minder": ("{n} rekening(en) van de vorige koppeling zitten er niet meer bij.",
-               "{n} account(s) of the previous link are no longer included."),
-    "let_op": ("Let op", "Please note"),
-    "mislukt": ("Niet gelukt", "Something went wrong"),
-    "leeg": ("{bank} gaf geen rekeningen door. De oude koppeling is niet gewijzigd. Voeg de rekening eerst toe "
-             "in het Control Panel van Enable Banking.",
-             "{bank} returned no accounts. The old link has not changed. Add the account in the Enable Banking "
-             "Control Panel first."),
-    "afgebroken": ("Het koppelen is bij de bank gestopt. Er is niets gewijzigd.",
-                   "Linking was stopped at the bank. Nothing has changed."),
-    "onbekend": ("Deze koppeling is verlopen of hoort niet bij jou. Begin opnieuw; er is niets gewijzigd.",
-                 "This linking request has expired or is not yours. Start again; nothing has changed."),
-    "bank_fout": ("Enable Banking kon dit niet uitvoeren ({code}). Er is niets gewijzigd.",
-                  "Enable Banking could not do this ({code}). Nothing has changed."),
-    "geen_antwoord": ("geen antwoord", "no answer"),
-    "geen_naam": ("Deze bank staat niet in de lijst.", "This bank is not in the list."),
-    "geen_toegang": ("Je hebt geen recht om BankSynergy te beheren. Dat recht geef je in MVD.",
-                     "You are not allowed to manage BankSynergy. That right is given in MVD."),
-    "passkey": ("Log bij MVD in met je passkey. Met een wachtwoord kom je hier niet binnen.",
-                "Sign in to MVD with your passkey. A password does not give access here."),
-    "inlog_fout": ("Inloggen is niet gelukt.", "Signing in did not work."),
-    "mvd_weg": ("MVD is nu niet bereikbaar.", "MVD cannot be reached right now."),
-    "opnieuw_inloggen": ("Opnieuw proberen", "Try again"),
-    "uitloggen": ("Uitloggen", "Sign out"),
-    "inloggen": ("Inloggen", "Sign in"),
-    "inlog_uitleg": ("Log in met je passkey.", "Sign in with your passkey."),
-    "inlog_knop": ("Inloggen met passkey", "Sign in with passkey"),
-    "eerste_keer": ("Eerste keer, of een nieuw apparaat? Voeg een passkey toe",
-                    "First time, or a new device? Add a passkey"),
-    "toevoegen": ("Passkey toevoegen", "Add a passkey"),
-    "code_uitleg": ("Maak op de computer waar BankSynergy draait een code met: .venv/bin/python eigen_toegang.py passkey",
-                    "On the computer that runs BankSynergy, make a code with: .venv/bin/python eigen_toegang.py passkey"),
-    "code": ("Code", "Code"),
-    "maak_uitleg": ("De code klopt. Je apparaat vraagt nu om een passkey te bewaren.",
-                    "The code is correct. Your device will now ask you to save a passkey."),
-    "code_fout": ("Deze code klopt niet of is verlopen. Maak een nieuwe.",
-                  "This code is wrong or has expired. Make a new one."),
-    "passkey_fout": ("De passkey is niet toegevoegd. Probeer het opnieuw met dezelfde code.",
-                     "The passkey was not added. Try again with the same code."),
-    "passkey_browser": ("Dat lukte niet in deze browser. Probeer het opnieuw, of gebruik een nieuwere browser.",
-                        "That did not work in this browser. Try again, or use a newer browser."),
-    "javascript": ("Voor een passkey moet JavaScript aan staan.", "A passkey needs JavaScript to be on."),
-    "geweigerd": ("Dit verzoek is geweigerd.", "This request was refused."),
-}
 ICOON = {
     "success": '<circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/>',
     "warning": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01"/>',
@@ -151,58 +52,6 @@ ICOON = {
 }
 
 
-class Melding(Exception):
-    """Iets voor op het scherm: een sleutel uit TEKST met de waarden daarvoor."""
-
-    def __init__(self, sleutel, **waarden):
-        super().__init__(sleutel)
-        self.sleutel, self.waarden = sleutel, waarden
-
-
-@dataclasses.dataclass
-class Sessie:
-    sub: str
-    ingelogd: int       # wanneer de passkey bij MVD is gebruikt
-    tot: float
-    melding: tuple | None = None    # (soort, [(sleutel, waarden)]) voor de volgende pagina
-
-
-class Geheugen:
-    """Waarden onder een geheime sleutel, met een houdbaarheid en een bovengrens."""
-
-    def __init__(self, klok, maximum=MAX_OPEN):
-        self.klok, self.maximum, self.lock = klok, maximum, threading.Lock()
-        self.items = collections.OrderedDict()
-
-    def zet(self, sleutel, waarde, duur):
-        with self.lock:
-            nu = self.klok()
-            for k in [k for k, (tot, _) in self.items.items() if tot <= nu]:
-                del self.items[k]
-            while len(self.items) >= self.maximum:
-                self.items.popitem(last=False)
-            self.items[digest(sleutel)] = (nu + duur, waarde)
-
-    def lees(self, sleutel):
-        with self.lock:
-            tot, waarde = self.items.get(digest(sleutel or ""), (0, None))
-            return waarde if tot > self.klok() else None
-
-    def neem(self, sleutel, mits=lambda waarde: True):
-        """Leest en verwijdert in één stap, zodat een waarde maar één keer werkt."""
-        with self.lock:
-            k = digest(sleutel or "")
-            tot, waarde = self.items.get(k, (0, None))
-            if tot <= self.klok() or not mits(waarde):
-                return None
-            del self.items[k]
-            return waarde
-
-
-def digest(tekst):
-    return hashlib.sha256(tekst.encode()).hexdigest()
-
-
 # --- inloggen bij MVD --------------------------------------------------------------------
 
 class Inlog:
@@ -213,7 +62,7 @@ class Inlog:
     def __init__(self, mvd, client, terug, sleutels, klok=time.time, haal=mvd_verify._fetch):
         self.mvd, self.client, self.terug = mvd, client, terug
         self.sleutels, self.klok, self.haal = sleutels, klok, haal
-        self.open = Geheugen(klok)
+        self.open, self.sessies = Geheugen(klok), Geheugen(klok)
 
     def begin(self, naar, vers):
         """Geeft (adres bij MVD, waarde voor het startkoekje)."""
@@ -249,9 +98,6 @@ class Inlog:
             raise Melding("passkey")
         return Sessie(wie["sub"], wie["auth_time"], self.klok() + SESSIE_SEC), begin["naar"]
 
-    def geldig(self, _sessie):
-        return True  # MVD beslist weer als de korte sessie afloopt
-
     def controleer(self, token, nonce):
         kop = jwt.get_unverified_header(token)
         sleutel = self.sleutels.key(str(kop.get("kid")))
@@ -274,8 +120,8 @@ class Inlog:
 # --- koppelen ----------------------------------------------------------------------------
 
 class Koppelaar:
-    def __init__(self, bank, redirect, klok=time.time):
-        self.bank, self.redirect, self.klok = bank, redirect, klok
+    def __init__(self, bank, redirect, toegang, klok=time.time):
+        self.bank, self.redirect, self.toegang, self.klok = bank, redirect, toegang, klok
         self.open, self.lock = Geheugen(klok), threading.Lock()
         self.land = os.environ.get("BANK_LAND", "NL").upper()
         self.lijst = (0, [])
@@ -303,9 +149,9 @@ class Koppelaar:
         self.open.zet(state, {"bank": bank, "tot": tot, "sub": sub}, KOPPEL_SEC)
         return bank, url
 
-    def rond_af(self, state, code, sub):
+    def rond_af(self, state, code, sessie):
         """Slaat de nieuwe koppeling pas op als de bank rekeningen geeft."""
-        begin = self.open.neem(state, lambda b: b["sub"] == sub)
+        begin = self.open.neem(state, lambda b: b["sub"] == sessie.sub)
         if not begin:
             raise Melding("onbekend")
         bank = begin["bank"]
@@ -322,11 +168,16 @@ class Koppelaar:
             eb_sync.bewaar_koppeling(bank, nieuw)
         self.bank.vergeet(a["uid"] for a in oud)
         log.info("beheer: bank gekoppeld")
+        self.toegang.noteer("bank_gekoppeld", wie_is(sessie), bank)
         weg = {a["iban"] for a in oud if a.get("iban")} - {a["iban"] for a in nieuw["accounts"]}
         regels = [("gekoppeld", {"bank": bank, "n": len(nieuw["accounts"]), "datum": datum(nieuw["valid_until"])})]
         if weg:
             regels.append(("minder", {"n": len(weg)}))
         return ("warning" if weg else "success"), regels
+
+
+def wie_is(sessie):
+    return sessie.naam or "beheerder"  # MVD geeft alleen een kenmerk door, geen naam
 
 
 def bankfout(fout):
@@ -384,20 +235,27 @@ class Pagina:
     def terug(self):
         return f'<p><a href="/">{self.h("terug")}</a></p>'
 
-    def heel(self, titel, inhoud, status=200, naar=None, script=None):
+    def heel(self, titel, inhoud, status=200, naar=None, script=None, tab=None, form_action=""):
         verder = f'<meta http-equiv="refresh" content="1;url={e(naar)}">' if naar else ""
         stijl = "".join(f'<link rel="stylesheet" href="/web/{naam}">' for naam in BESTANDEN if naam.endswith(".css"))
         koppen = KOPPEN
         if script:
             stijl += f'<script src="/web/{script}" defer></script>'
             koppen = KOPPEN | {"Content-Security-Policy": KOPPEN["Content-Security-Policy"] + "; script-src 'self'"}
+        if form_action:  # Chrome past form-action ook toe op het adres waar een formulier naar doorstuurt
+            koppen = koppen | {"Content-Security-Policy": koppen["Content-Security-Policy"].replace(
+                "form-action 'self'", f"form-action 'self' {form_action}")}
+        tabs = "".join(f'<a href="{pad}"{" aria-current=page" if tab == naam else ""}>{self.h(naam)}</a>'
+                       for naam, pad in (("banken", "/"), ("toegang", "/toegang"))) if tab else ""
+        if tabs:
+            tabs = f'<nav class="ds-tabs" aria-label="BankSynergy">{tabs}</nav>'
         return HTMLResponse(
             f'<!doctype html><html lang="{self.taal}"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{e(titel)} · BankSynergy</title>{stijl}{verder}</head><body class="ds-shell">'
             f'<a class="ds-skip" href="#main">{self.h("naar_inhoud")}</a>'
             '<header class="ds-top"><a class="ds-brand" href="/">BankSynergy</a></header>'
-            f'<main class="ds-main ds-main--narrow" id="main" tabindex="-1"><h1>{e(titel)}</h1>{inhoud}</main>'
+            f'<main class="ds-main ds-main--narrow" id="main" tabindex="-1">{tabs}<h1>{e(titel)}</h1>{inhoud}</main>'
             '</body></html>', status, koppen)
 
     def fout(self, m, status=400, opnieuw=False):
@@ -414,12 +272,12 @@ class Pagina:
 
     def code(self):
         return self.heel(self.t("toevoegen"), (
-            f'<p>{self.h("code_uitleg")}</p><form method="post" action="/toegang"><label class="ds-field">'
+            f'<p>{self.h("code_uitleg")}</p><form method="post" action="/passkey"><label class="ds-field">'
             f'<span class="ds-label">{self.h("code")}</span><input class="ds-input" name="code" required '
             'autocomplete="off" autocapitalize="characters" spellcheck="false"></label>'
             f'<button class="ds-btn ds-btn--primary">{self.h("verder")}</button></form>{self.terug()}'))
 
-    def overzicht(self, stand, melding, verborgen, uitloggen):
+    def overzicht(self, stand, melding, verborgen, beheer, uitloggen):
         delen = [self.melding(melding[0], [self.t(s, **w) for s, w in melding[1]])] if melding else []
         if stand["bijgewerkt"]:
             icoon, tekst, waarde = ("oog", "toon", "0") if verborgen else ("oog_dicht", "verberg", "1")
@@ -432,14 +290,15 @@ class Pagina:
                          '</button></form></div>')
         if stand["meldingen"]:
             delen.append(self.melding("warning", stand["meldingen"]))
-        delen += [self.bank(b, verborgen) for b in stand["banken"]] or [f'<p>{self.h("geen_bank")}</p>']
-        delen.append(f'<p><a class="ds-btn" href="/koppelen">{self.h("andere")}</a></p>')
+        delen += [self.bank(b, verborgen, beheer) for b in stand["banken"]] or [f'<p>{self.h("geen_bank")}</p>']
+        if beheer:
+            delen.append(f'<p><a class="ds-btn" href="/koppelen">{self.h("andere")}</a></p>')
         if uitloggen:
             delen.append(f'<form method="post" action="/uitloggen"><button class="ds-btn">{self.h("uitloggen")}'
                          '</button></form>')
-        return self.heel(self.t("banken"), "".join(delen))
+        return self.heel(self.t("banken"), "".join(delen), tab="banken")
 
-    def bank(self, b, verborgen):
+    def bank(self, b, verborgen, beheer):
         dagen = b["dagen"]
         soort, sleutel = (("danger", "verlopen") if dagen < 0 else ("warning", "bijna") if dagen < 30
                           else ("success", "geldig"))
@@ -448,9 +307,12 @@ class Pagina:
                 f'<span class="ds-status ds-status--{soort}">{self.icoon(soort, 16)}{self.h(sleutel, dagen=dagen)}'
                 f'</span></div><ul class="rekeningen">{rijen}</ul>'
                 f'<div class="bank-voet"><span class="ds-muted">{self.h("tot", datum=datum(b["tot"]))}</span>'
-                f'<a class="ds-btn{" ds-btn--primary" if dagen < 30 else ""}" '
-                f'href="/koppelen?{e(urllib.parse.urlencode({"bank": b["naam"]}))}">{self.h("opnieuw")}'
-                f'<span class="ds-visually-hidden"> {e(b["naam"])}</span></a></div></section>')
+                + (self.opnieuw(b["naam"], dagen < 30) if beheer else "") + '</div></section>')
+
+    def opnieuw(self, naam, nodig):
+        return (f'<a class="ds-btn{" ds-btn--primary" if nodig else ""}" '
+                f'href="/koppelen?{e(urllib.parse.urlencode({"bank": naam}))}">{self.h("opnieuw")}'
+                f'<span class="ds-visually-hidden"> {e(naam)}</span></a>')
 
     def rekening(self, r, verborgen):
         rij, soort = kies_saldo(r["saldi"])
@@ -498,6 +360,16 @@ class Pagina:
             f'</label><button class="ds-btn">{self.h("afronden")}</button></form>{self.terug()}'))
 
 
+def apparaat(request):
+    """Een herkenbare naam voor de lijst met sessies, uit wat de browser over zichzelf zegt."""
+    wat = request.headers.get("user-agent", "")
+    systeem = next((naam for teken, naam in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"),
+                                             ("Macintosh", "Mac"), ("Windows", "Windows"), ("Linux", "Linux")) if teken in wat), "")
+    browser = next((naam for teken, naam in (("Edg", "Edge"), ("Firefox", "Firefox"), ("FxiOS", "Firefox"), ("CriOS", "Chrome"),
+                                             ("Chrome", "Chrome"), ("Safari", "Safari")) if teken in wat), "")
+    return ", ".join(d for d in (browser, systeem) if d) or "?"
+
+
 def taal_van(request):
     """De eerste taal van de browser die we kennen; anders Nederlands."""
     for deel in request.headers.get("accept-language", "").lower().split(","):
@@ -508,11 +380,12 @@ def taal_van(request):
 
 # --- routes ------------------------------------------------------------------------------
 
-def maak_routes(bank, basis, inlog, redirect, klok=time.time):
+def maak_routes(bank, basis, inlog, redirect, klok=time.time, toegang=None, provider=None):
     """basis: het adres van dit scherm, zoals https://bank.example.test. redirect: het adres dat bij
     Enable Banking staat; is dat niet van dit scherm, dan plakt de beheerder de adresregel."""
     host = urllib.parse.urlsplit(basis).netloc
-    sessies, koppelaar = Geheugen(klok), Koppelaar(bank, redirect, klok)
+    toegang = toegang or Toegang(klok)
+    sessies, koppelaar, mislukt = inlog.sessies, Koppelaar(bank, redirect, toegang, klok), Geheugen(klok)
     draden = anyio.CapacityLimiter(8)  # een traag MVD of trage bank houdt zo de MCP-tools niet op
     plakken = redirect != basis + "/koppelen/terug"
 
@@ -525,7 +398,22 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
         antwoord.set_cookie(START, browser, max_age=INLOG_SEC, secure=True, httponly=True, samesite="lax")
         return antwoord
 
-    def scherm(functie, open_voor_iedereen=False, vers=False):
+    def poging(request, wat, functie, *args):
+        """Voert een open stap uit, maar niet meer als die vanaf dit adres te vaak mislukte."""
+        adres = request.client.host if request.client else ""
+        nu, eerder = klok(), mislukt.lees(adres) or []
+        eerder = [t for t in eerder if t > nu - POGING_SEC]
+        if len(eerder) >= POGINGEN:
+            raise Melding("te_vaak")
+        try:
+            return functie(*args)
+        except Melding:
+            mislukt.zet(adres, [*eerder, nu], POGING_SEC)
+            log.warning("beheer: %s mislukt vanaf %s", wat, adres)
+            toegang.noteer(wat, adres, goed=False)
+            raise
+
+    def scherm(functie, open_voor_iedereen=False, vers=False, beheer=False):
         """Controleert host, herkomst en sessie, en voert functie(request, pagina, sessie, formulier) uit."""
         @functools.wraps(functie)
         async def route(request):
@@ -546,8 +434,6 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
 
             def werk():
                 sessie = None if open_voor_iedereen else sessies.lees(request.cookies.get(SESSIE))
-                if sessie and not inlog.geldig(sessie):
-                    sessie = None
                 te_oud = vers and sessie and klok() - sessie.ingelogd > VERS_INGELOGD_SEC + LEES_SEC
                 if not open_voor_iedereen and (not sessie or te_oud):
                     hier = request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -555,11 +441,13 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
                         state, code = eb_sync.lees_terugkeer(formulier["adres"])
                         hier, vraag = "/koppelen/terug", {"state": state, "code": code}
                         return naar_inloggen(f"{hier}?{urllib.parse.urlencode(vraag)}")
-                    return naar_inloggen(hier if lees else "/", vers)
+                    return naar_inloggen(hier if lees else "/toegang" if hier.startswith("/toegang") else "/", vers)
+                if beheer and sessie.rol != "beheerder":
+                    return pagina.fout(Melding("geen_recht"), 403)
                 try:
                     return functie(request, pagina, sessie, formulier)
                 except Melding as m:
-                    return pagina.fout(m)
+                    return pagina.fout(m, 429 if m.sleutel == "te_vaak" else 400)
                 except Exception as fout:  # nooit bankgegevens in het log of op de foutpagina
                     log.error("scherm %s mislukt: %s", functie.__name__, type(fout).__name__)
                     return pagina.fout(Melding("mislukt"), 500)
@@ -568,7 +456,8 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
 
     def overzicht(request, pagina, sessie, _formulier):
         melding, sessie.melding = sessie.melding, None
-        return pagina.overzicht(bank.overzicht(), melding, request.cookies.get(VERBORGEN) == "1", inlog.eigen)
+        return pagina.overzicht(bank.overzicht(), melding, request.cookies.get(VERBORGEN) == "1",
+                                sessie.rol == "beheerder", inlog.eigen)
 
     def saldo(_request, _pagina, _sessie, formulier):
         """De keuze blijft op dit apparaat bewaard, ook na opnieuw inloggen."""
@@ -599,7 +488,7 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
 
     def afronden(sessie, state, code):
         try:
-            sessie.melding = koppelaar.rond_af(state, code, sessie.sub)
+            sessie.melding = koppelaar.rond_af(state, code, sessie)
         except Melding as m:
             # wie de pagina herlaadt, houdt de uitslag van de eerste keer
             if not (m.sleutel == "onbekend" and sessie.melding):
@@ -614,19 +503,25 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
 
     def ingelogd(request, pagina, _sessie, formulier):
         try:
-            sessie, naar = inlog.rond_af(formulier or request.query_params, request.cookies.get(START))
+            if inlog.eigen:
+                sessie, naar = poging(request, "inloggen", inlog.rond_af, formulier, request.cookies.get(START))
+            else:
+                sessie, naar = inlog.rond_af(request.query_params, request.cookies.get(START))
         except Melding as m:
-            return pagina.fout(m, 403, opnieuw=True)
-        kenmerk = secrets.token_urlsafe(32)
+            return pagina.fout(m, 429 if m.sleutel == "te_vaak" else 403, opnieuw=True)
+        sessies.neem(request.cookies.get(SESSIE))  # de nieuwe sessie komt in de plaats van de oude
+        kenmerk, sessie.apparaat = secrets.token_urlsafe(32), apparaat(request)
         sessies.zet(kenmerk, sessie, inlog.sessie_sec)
         log.info("beheer: ingelogd")
+        toegang.noteer("ingelogd", wie_is(sessie), sessie.apparaat)
         antwoord = ga(naar)
         antwoord.set_cookie(SESSIE, kenmerk, max_age=inlog.sessie_sec, secure=True, httponly=True, samesite="lax")
         antwoord.delete_cookie(START, secure=True, httponly=True, samesite="lax")
         return antwoord
 
-    def uitloggen(request, _pagina, _sessie, _formulier):
+    def uitloggen(request, _pagina, sessie, _formulier):
         sessies.neem(request.cookies.get(SESSIE))
+        toegang.noteer("uitgelogd", wie_is(sessie))
         antwoord = ga("/")
         antwoord.delete_cookie(SESSIE, secure=True, httponly=True, samesite="lax")
         return antwoord
@@ -637,19 +532,19 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
         if not opties:
             return naar_inloggen("/")
         return pagina.passkey("inloggen", "inloggen", "inlog_uitleg", "inlog_knop", "/inloggen/klaar", state, opties,
-                              f'<p><a href="/toegang">{pagina.h("eerste_keer")}</a></p>')
+                              f'<p><a href="/passkey">{pagina.h("eerste_keer")}</a></p>')
 
-    def toegang(_request, pagina, _sessie, _formulier):
+    def code(_request, pagina, _sessie, _formulier):
         return pagina.code()
 
-    def toevoegen(_request, pagina, _sessie, formulier):
-        state, opties, browser = inlog.begin_toevoegen(formulier.get("code", ""))
-        antwoord = pagina.passkey("toevoegen", "toevoegen", "maak_uitleg", "toevoegen", "/toegang/klaar", state, opties)
+    def toevoegen(request, pagina, _sessie, formulier):
+        state, opties, browser = poging(request, "code", inlog.begin_toevoegen, formulier.get("code", ""))
+        antwoord = pagina.passkey("toevoegen", "toevoegen", "maak_uitleg", "toevoegen", "/passkey/klaar", state, opties)
         antwoord.set_cookie(START, browser, max_age=INLOG_SEC, secure=True, httponly=True, samesite="lax")
         return antwoord
 
     def toegevoegd(request, _pagina, _sessie, formulier):
-        inlog.rond_toevoegen_af(formulier, request.cookies.get(START))
+        inlog.rond_toevoegen_af(formulier, request.cookies.get(START), apparaat(request))
         log.info("beheer: passkey toegevoegd")
         return ga("/")
 
@@ -660,23 +555,24 @@ def maak_routes(bank, basis, inlog, redirect, klok=time.time):
         return FileResponse(os.path.join(MAP, naam), media_type="text/css" if naam.endswith(".css") else "text/javascript",
                             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
-    eigen = [
+    import toegang_web
+    eigen = toegang_web.maak_routes(scherm, ga, basis, inlog, toegang, provider) + ([
         Route("/inloggen", scherm(inloggen, open_voor_iedereen=True), methods=["GET"]),
         Route("/inloggen/klaar", scherm(ingelogd, open_voor_iedereen=True), methods=["POST"]),
         Route("/uitloggen", scherm(uitloggen), methods=["POST"]),
-        Route("/toegang", scherm(toegang, open_voor_iedereen=True), methods=["GET"]),
-        Route("/toegang", scherm(toevoegen, open_voor_iedereen=True), methods=["POST"]),
-        Route("/toegang/klaar", scherm(toegevoegd, open_voor_iedereen=True), methods=["POST"]),
+        Route("/passkey", scherm(code, open_voor_iedereen=True), methods=["GET"]),
+        Route("/passkey", scherm(toevoegen, open_voor_iedereen=True), methods=["POST"]),
+        Route("/passkey/klaar", scherm(toegevoegd, open_voor_iedereen=True), methods=["POST"]),
     ] if inlog.eigen else [
         Route("/inloggen/klaar", scherm(ingelogd, open_voor_iedereen=True), methods=["GET"]),
-    ]
+    ])
     return eigen + [
         Route("/", scherm(overzicht), methods=["GET"]),
         Route("/vernieuwen", scherm(vernieuwen), methods=["POST"]),
         Route("/saldo", scherm(saldo), methods=["POST"]),
-        Route("/koppelen", scherm(koppelen, vers=True), methods=["GET"]),
-        Route("/koppelen", scherm(naar_de_bank, vers=True), methods=["POST"]),
-        Route("/koppelen/terug", scherm(terug_van_bank), methods=["GET"]),
-        Route("/koppelen/plakken", scherm(geplakt), methods=["POST"]),
+        Route("/koppelen", scherm(koppelen, vers=True, beheer=True), methods=["GET"]),
+        Route("/koppelen", scherm(naar_de_bank, vers=True, beheer=True), methods=["POST"]),
+        Route("/koppelen/terug", scherm(terug_van_bank, beheer=True), methods=["GET"]),
+        Route("/koppelen/plakken", scherm(geplakt, beheer=True), methods=["POST"]),
         Route("/web/{naam}", bestand, methods=["GET"]),
     ]

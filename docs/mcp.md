@@ -1,6 +1,6 @@
 # Agents (MCP)
 
-Een AI-agent leest je saldi en transacties via `/mcp`, met een eigen sleutel. Betalen, wijzigen of koppelen kan er niet mee.
+Een AI-agent leest je saldi en transacties via `/mcp`, met eigen rechten. Betalen, wijzigen of koppelen kan er niet mee.
 
 | Tool | Wat |
 | --- | --- |
@@ -21,14 +21,13 @@ Veel banken staan zonder aanwezige gebruiker maar 4 keer per dag ophalen toe en 
 
 ## Een agent toegang geven
 
-Maak op de computer waar BankSynergy draait een sleutel per agent (op een server als gebruiker van de dienst, zie [Installeren](installeren.md#op-een-server)):
+**Met OAuth**, als de app dat kent. Geef alleen het adres op; de app opent een pagina waar je inlogt en de rechten kiest. Bijvoorbeeld in Claude Code, daarna `/mcp` om in te loggen:
 
 ```bash
-.venv/bin/python eigen_toegang.py agent boekhouder       # toont de sleutel één keer; opnieuw = vervangen
-.venv/bin/python eigen_toegang.py agent-weg boekhouder   # werkt meteen niet meer
+claude mcp add --transport http banksynergy http://localhost:8768/mcp
 ```
 
-De agent stuurt hem mee als `Authorization: Bearer <sleutel>`. Bijvoorbeeld in Claude Code:
+**Met een sleutel**, voor scripts en apps zonder OAuth. Maak hem in het scherm op de pagina [Toegang](toegang.md#agents-en-apps). De agent stuurt hem mee als `Authorization: Bearer <sleutel>`:
 
 ```bash
 claude mcp add --transport http banksynergy http://localhost:8768/mcp --header "Authorization: Bearer <sleutel>"
@@ -42,11 +41,11 @@ curl -sSf http://localhost:8768/mcp -H "Authorization: Bearer <sleutel>" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"saldi","arguments":{}}}'
 ```
 
-Een agent in de cloud kan niet bij je computer of privénetwerk. Wil je dat toch, laat een ingang op internet dan alleen `/mcp` doorgeven en nooit het scherm. Heeft die ingang een andere naam dan het scherm, zet die naam dan in `BANK_MCP_HOST`.
+Een agent in de cloud kan niet bij je computer of privénetwerk. Wil je dat toch, laat een ingang op internet dan alleen `/mcp` doorgeven en nooit het scherm. Koppelen met OAuth heeft het scherm nodig, dus gebruik daar een sleutel. Heeft die ingang een andere naam dan het scherm, zet die naam dan in `BANK_MCP_HOST`.
 
 ## Veiligheid
 
-- Wie de sleutel heeft, leest alles wat gekoppeld is. Bewaar hem als een wachtwoord en geef elke agent een eigen.
+- Wie een sleutel heeft, leest alle gekoppelde rekeningen, binnen de rechten van die sleutel. Bewaar hem als een wachtwoord en geef elke agent een eigen.
 - Bankgegevens staan alleen in het geheugen. Het log noemt alleen de agent en de tool.
 - Rekeningnummers worden ingekort tot de laatste vier tekens, ook in omschrijvingen.
 - Omschrijvingen en namen komen van anderen. De server zegt de agent dat het gegevens zijn en geen opdrachten, maar geef een agent die dit leest liever geen rechten om zelf te betalen of te versturen.

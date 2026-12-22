@@ -1,6 +1,6 @@
 # Inloggen via MVD (optioneel)
 
-Gebruik je al [MegaVibe Dashboard](https://github.com/rvartanov/megavibe-dashboard) (MVD), dan kan dat bepalen wie erin mag, in plaats van `eigen_toegang.py`. Zet daarvoor `MVD_ISSUER`. De eigen passkeys en agentsleutels werken dan niet. Stap 1 tot en met 4 van [Installeren op een server](installeren.md#op-een-server) blijven gelijk; de code en `/toegang` heb je niet nodig.
+Gebruik je al [MegaVibe Dashboard](https://github.com/rvartanov/megavibe-dashboard) (MVD), dan kan dat bepalen wie erin mag, in plaats van eigen personen en sleutels. Zet daarvoor `MVD_ISSUER`. De eigen personen, passkeys, sleutels en OAuth van BankSynergy staan dan uit, zodat er één administratie blijft. De pagina Toegang toont welke agents er lazen en het logboek, met een link naar MVD. Stap 1 tot en met 4 van [Installeren op een server](installeren.md#op-een-server) blijven gelijk; de code en `/passkey` heb je niet nodig.
 
 | Instelling | Wat |
 |---|---|
@@ -37,5 +37,5 @@ mvd operator service --data <map> --admin <naam> --name banksynergy-beheer \
 
 - Je logt in met je passkey bij MVD (OpenID Connect met PKCE). Een wachtwoord bij MVD is niet genoeg.
 - Een sessie duurt 15 minuten en gaat daarna vanzelf opnieuw langs MVD. Zolang werkt het scherm nog na uitloggen bij MVD of na het weghalen van het recht.
-- Geeft de proxy alleen vaste paden door, dan zijn dat `/`, `/mcp`, `/health`, `/vernieuwen`, `/saldo`, `/koppelen`, `/koppelen/*`, `/inloggen/klaar` en `/web/*`.
+- Geeft de proxy alleen vaste paden door, dan zijn dat `/`, `/mcp`, `/health`, `/vernieuwen`, `/saldo`, `/koppelen`, `/koppelen/*`, `/inloggen/klaar`, `/toegang` en `/web/*`.
 - Uitzetten: haal `BANK_WEB_CLIENT` weg en herstart. De MCP-server blijft werken.

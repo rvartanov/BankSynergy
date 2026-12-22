@@ -1,20 +1,12 @@
 # Het scherm
 
-Je ziet per bank de saldi en hoe lang de toestemming nog geldt, en je koppelt een bank in de browser. Alleen lezen: betalen kan niet. Het scherm is er in het Nederlands en Engels en volgt de taal van je browser.
+Het scherm heeft twee pagina's: Banken en [Toegang](toegang.md). Op Banken zie je per bank de saldi en hoe lang de toestemming nog geldt, en je koppelt een bank in de browser. Alleen lezen: betalen kan niet. Het scherm is er in het Nederlands en Engels en volgt de taal van je browser.
 
 ## Inloggen
 
 Je logt in met een passkey: de vingerafdruk, het gezicht of de pincode van je apparaat. Er is geen wachtwoord.
 
-Een passkey toevoegen, ook voor een tweede apparaat, begint op de computer waar BankSynergy draait:
-
-```bash
-.venv/bin/python eigen_toegang.py passkey          # code, 30 minuten geldig, werkt één keer
-.venv/bin/python eigen_toegang.py lijst            # wie erin mag
-.venv/bin/python eigen_toegang.py passkey-weg 2    # passkey intrekken, meteen uitgelogd
-```
-
-Vul de code in op `/toegang`. Passkey kwijt? Maak op dezelfde manier een nieuwe en trek de oude in. Op een server draai je deze opdrachten als gebruiker van de dienst, zie [Installeren](installeren.md#op-een-server).
+Hoe je personen, passkeys en agents toevoegt en intrekt, staat in [Toegang](toegang.md).
 
 ## Een bank koppelen
 
@@ -32,9 +24,8 @@ Met "Verberg saldo" stuurt de server geen bedragen meer naar dit apparaat, tot j
 
 ## Veiligheid
 
-- Een sessie duurt hooguit 8 uur. Koppelen vraagt een passkey die hooguit 10 minuten geleden is gebruikt.
-- Een koppeling hoort bij de passkey die hem begon, werkt één keer en vervalt na 30 minuten.
+- Een sessie duurt hooguit 30 dagen; op de pagina Toegang kun je hem eerder beëindigen. Koppelen vraagt een passkey die hooguit 10 minuten geleden is gebruikt.
+- Een koppeling hoort bij de persoon die hem begon, werkt één keer en vervalt na 30 minuten.
 - Een agent met een sleutel kan het scherm niet openen en niets koppelen.
-- Sessies en saldi staan alleen in het geheugen. Het log noemt geen bank, bedrag of rekening.
-- Van codes en agentsleutels staat alleen een hash op schijf.
+- Saldi staan alleen in het geheugen. Het systeemlog noemt geen bank, bedrag of rekening.
 - Zet het scherm alleen op een privénetwerk.

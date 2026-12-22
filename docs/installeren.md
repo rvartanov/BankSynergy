@@ -37,10 +37,10 @@ Nodig: Linux of macOS, Python 3.13, `git` en `openssl`. Gebruik Chrome of Edge: 
 4. Maak in een tweede venster een code:
 
    ```bash
-   .venv/bin/python eigen_toegang.py passkey
+   .venv/bin/python toegang.py passkey
    ```
 
-5. Open `http://localhost:8768/toegang`, vul de code in en bewaar je passkey. Log daarna in.
+5. Open `http://localhost:8768/passkey`, vul de code in en bewaar je passkey. Log daarna in.
 6. Kies "Nieuwe bank toevoegen", log in bij je bank en plak de adresregel van de pagina die niet laadt.
 
 Inlogcookies op `localhost` gaan ook naar andere programma's die op deze computer een webpagina aanbieden. Draai daar dus alleen wat je vertrouwt.
@@ -87,10 +87,12 @@ Voor Debian 13. Nodig: een eigen adres met HTTPS dat alleen op je privénetwerk 
 
    ```bash
    sudo -u banksynergy env EB_STATE_DIR=/var/lib/banksynergy \
-     /opt/banksynergy/.venv/bin/python /opt/banksynergy/eigen_toegang.py passkey
+     /opt/banksynergy/.venv/bin/python /opt/banksynergy/toegang.py passkey
    ```
 
-6. Open `https://bank.example.test/toegang`, vul de code in, bewaar je passkey, log in en koppel je bank.
+6. Open `https://bank.example.test/passkey`, vul de code in, bewaar je passkey, log in en koppel je bank.
+
+Andere personen, apparaten en agents voeg je daarna in het scherm toe, op de pagina [Toegang](toegang.md).
 
 ## Instellingen
 
@@ -102,7 +104,8 @@ Allemaal omgevingsvariabelen; op een server staan ze in `/etc/banksynergy/env`. 
 | `BANK_MCP_PORT` | `8768` | poort op deze computer |
 | `BANK_MCP_HOST` | leeg | extra naam waaronder een proxy `/mcp` aanbiedt |
 | `BANK_LAND` | `NL` | land van de banken in de keuzelijst, zoals `BE` of `DE` |
-| `EB_STATE_DIR` | `~/.banksynergy` | map met de koppelingen en wie erin mag |
+| `BANK_APP_HOSTS` | leeg | extra adressen, met spaties ertussen, waar een app na OAuth naar terug mag |
+| `EB_STATE_DIR` | `~/.banksynergy` | map met de koppelingen, wie erin mag en het logboek |
 | `EB_APP_ID` | uit `eb_sync.py setup` | Application ID |
 | `EB_PRIVATE_KEY_FILE` | uit `eb_sync.py setup` | pad naar de `.pem`; de meegeleverde dienst zet dit zelf |
 | `EB_REDIRECT_URL` | `<BANK_WEB_URL>/koppelen/terug`, op `localhost` `https://localhost:8765/callback` | terugkeeradres, precies zoals bij Enable Banking |
@@ -134,6 +137,7 @@ Alles wat je nodig hebt staat in de map van `EB_STATE_DIR`, plus de `.pem`. Vers
 | "Onbekende host" | open het scherm op precies het adres van `BANK_WEB_URL` |
 | "Dit verzoek is geweigerd" | idem, of geef in de proxy de Host-header door |
 | "Inloggen is niet gelukt" | probeer opnieuw; op `localhost` met Chrome of Edge |
+| "Te vaak geprobeerd" | wacht tien minuten |
 | De bank geeft geen rekeningen door | voeg de rekening eerst toe [bij Enable Banking](enable-banking.md#3-je-rekeningen-koppelen-aan-de-applicatie) |
 | "de bank staat nu geen nieuwe verzoeken toe" | de daglimiet van de bank is op, probeer het later |
 

@@ -3,6 +3,7 @@
 Haalt banktransacties en saldi op via [Enable Banking](https://enablebanking.com) (PSD2, alleen-lezen) en schrijft ze naar CSV en JSON. Bedoeld als invoer voor een persoonlijk huishoudboek dat door een Claude-sessie wordt bijgehouden.
 
 - Eén bestand, `eb_sync.py`, alleen Python-standaardbibliotheek. Ondertekenen gaat via de `openssl`-opdracht.
+- Optioneel: `bank_mcp.py`, een alleen-lezen MCP-server waarmee een agent saldi en transacties kan opvragen. Zie [docs/mcp.md](docs/mcp.md).
 - Gebruikt Enable Banking in **restricted mode**: gratis, alleen voor eigen rekeningen die in het Control Panel aan de applicatie zijn gekoppeld, niet-commercieel gebruik.
 - Kan geen betalingen doen: alleen de endpoints `/aspsps`, `/auth`, `/sessions`, `/accounts/{uid}/transactions` en `/accounts/{uid}/balances` worden gebruikt.
 
@@ -63,7 +64,8 @@ python3 eb_sync.py fetch
 
 ## Onderhoud
 
-- Tests (offline, met een tijdelijke testsleutel): `python3 -m unittest discover -s tests -v`. CI draait ze bij elke push en PR.
+- Tests (offline, met een tijdelijke testsleutel): eerst `pip install --require-hashes -r requirements.lock` in een venv, dan `python3 -m unittest discover -s tests -v`. CI draait ze bij elke push en PR.
+- `requirements.lock` bijwerken: `uv pip compile requirements.txt -o requirements.lock --generate-hashes --no-header --python-version 3.13 --exclude-newer <datum van een week geleden>`.
 - Toestemming verloopt per bank (meestal 180 dagen; `status` toont de resterende dagen). Daarna opnieuw `link-start`/`link-finish`.
 - Bekende beperkingen: creditcards van ABN AMRO (ICS) zitten niet in de PSD2-koppeling. Banken kunnen sessies eerder intrekken; `fetch` geeft dan een fout met de HTTP-status.
 - API-documentatie: https://enablebanking.com/docs/api/reference/

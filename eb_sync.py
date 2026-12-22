@@ -29,6 +29,15 @@ SESS = os.path.join(HOME, "sessions.json")
 REDIRECT = "https://localhost:8765/callback"
 
 
+class ApiFout(Exception):
+    """Enable Banking weigerde een verzoek of was niet bereikbaar."""
+
+    def __init__(self, status, code, tekst):
+        super().__init__(tekst)
+        self.status = status  # HTTP-status, of None zonder antwoord
+        self.code = code      # foutcode uit het antwoord, bijv. EXPIRED_SESSION
+
+
 def b64(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
@@ -69,7 +78,14 @@ def call(conf, method, path, body=None, params=None):
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        raise SystemExit(f"Fout {e.code} bij {method} {path}: {e.read().decode()[:500]}")
+        tekst = e.read().decode(errors="replace")
+        try:
+            code = str(json.loads(tekst).get("error") or "")
+        except (ValueError, AttributeError):
+            code = ""
+        raise ApiFout(e.code, code, f"Fout {e.code} bij {method} {path}: {tekst[:500]}") from None
+    except (OSError, ValueError) as e:  # geen verbinding, time-out of geen geldige JSON
+        raise ApiFout(None, "", f"Geen bruikbaar antwoord bij {method} {path}: {type(e).__name__}") from None
 
 
 def need_conf():
@@ -82,6 +98,9 @@ def need_conf():
         os.chmod(path, 0o600)
         atexit.register(lambda: os.path.exists(path) and os.remove(path))
         return {"app_id": os.environ["EB_APP_ID"].strip(), "key": path}
+    # Dienst: de sleutel staat al in een bestand, bijvoorbeeld een systemd-credential.
+    if os.environ.get("EB_APP_ID") and os.environ.get("EB_PRIVATE_KEY_FILE"):
+        return {"app_id": os.environ["EB_APP_ID"].strip(), "key": os.environ["EB_PRIVATE_KEY_FILE"]}
     conf = load(CONF, None)
     if not conf:
         raise SystemExit("Eerst: python3 eb_sync.py setup --app-id ... --key ...")
@@ -191,6 +210,20 @@ def flat(bank, acc, t):
     }
 
 
+def get_transactions(conf, uid, date_from):
+    params, txs = {"date_from": date_from}, []
+    while True:
+        r = call(conf, "GET", f"/accounts/{uid}/transactions", params=params)
+        txs += r.get("transactions", [])
+        if not r.get("continuation_key"):
+            return txs
+        params["continuation_key"] = r["continuation_key"]
+
+
+def get_balances(conf, uid):
+    return call(conf, "GET", f"/accounts/{uid}/balances").get("balances", [])
+
+
 def cmd_fetch(a):
     conf = need_conf()
     sessions = load(SESS, {})
@@ -201,16 +234,10 @@ def cmd_fetch(a):
     rows, saldi, raw = [], [], {}
     for bank, s in sessions.items():
         for acc in s["accounts"]:
-            params, txs = {"date_from": a.date_from}, []
-            while True:
-                r = call(conf, "GET", f'/accounts/{acc["uid"]}/transactions', params=params)
-                txs += r.get("transactions", [])
-                if not r.get("continuation_key"):
-                    break
-                params["continuation_key"] = r["continuation_key"]
+            txs = get_transactions(conf, acc["uid"], a.date_from)
             raw[f'{bank} {acc["iban"]}'] = txs
             rows += [flat(bank, acc, t) for t in txs]
-            for b in call(conf, "GET", f'/accounts/{acc["uid"]}/balances').get("balances", []):
+            for b in get_balances(conf, acc["uid"]):
                 saldi.append({"bank": bank, "rekening": acc["iban"] or acc["name"],
                               "soort": b.get("balance_type"), "bedrag": b["balance_amount"]["amount"],
                               "datum": b.get("reference_date") or b.get("last_change_date_time")})
@@ -247,7 +274,10 @@ def main(argv=None):
     s.add_argument("--from", dest="date_from", default="2026-12-01")
     s.add_argument("--out", default="~/Desktop/CFO-bank"); s.set_defaults(f=cmd_fetch)
     a = p.parse_args(argv)
-    a.f(a)
+    try:
+        a.f(a)
+    except ApiFout as e:
+        raise SystemExit(str(e)) from None
 
 
 if __name__ == "__main__":

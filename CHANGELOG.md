@@ -1,0 +1,7 @@
+# Wijzigingen
+
+## Niet uitgebracht
+
+- Alleen-lezen MCP-server `bank_mcp.py` met de tools `rekeningen`, `saldi` en `transacties`, en een eigen token per agent. Zie `docs/mcp.md`.
+- `eb_sync.py` kan de privésleutel lezen uit het bestand in `EB_PRIVATE_KEY_FILE`.
+- `eb_sync.py` geeft ook bij een time-out of ontbrekende verbinding een korte foutmelding in plaats van een traceback.

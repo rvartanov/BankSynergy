@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # Installs use the hashed lock, which Dependabot does not know. It only opens a pull request when a
+  # range in requirements.txt is too narrow; README.md has the command for the lock.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: increase-if-necessary
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

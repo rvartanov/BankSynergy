@@ -2,6 +2,7 @@
 
 ## Niet uitgebracht
 
+- De repository volgt het gedeelde sjabloon: controles op geheimen, privégegevens, namen en onveilige pakketten, wekelijkse updates en een pagina met de toegepaste standaarden (`docs/standards.md`). De app zelf werkt hetzelfde.
 - Nieuwe pagina Toegang: personen met een rol, hun passkeys en sessies, sleutels voor agents met rechten en een einddatum, en een logboek. Zie `docs/toegang.md`.
 - Apps koppelen met OAuth: de beheerder kiest de rechten in de browser.
 - Een sessie duurt hooguit 30 dagen en overleeft een herstart. Na 10 mislukte pogingen is inloggen 10 minuten dicht.

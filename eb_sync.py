@@ -19,7 +19,7 @@ Cloud (EB_APP_ID, EB_PRIVATE_KEY en EB_STATE_DIR als omgevingsvariabelen):
   python3 eb_sync.py link-finish --url "<terug-URL met code en state>"
 Zie README.md.
 """
-import argparse, base64, csv, datetime as dt, http.client, json, os, subprocess, sys, time
+import argparse, base64, csv, datetime as dt, http.client, json, os, subprocess, time
 import urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 
 API = "https://api.enablebanking.com"

@@ -1,0 +1,7 @@
+target-version = "py313"
+# Copied unchanged from elsewhere.
+extend-exclude = ["mvd_verify.py", "tools/check_names.py"]
+
+[lint]
+select = ["E9", "F", "B"]
+ignore = ["B905"]
